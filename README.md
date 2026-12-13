@@ -73,11 +73,17 @@ Plugin (`pad/`): controller input, button hints with the icons read at run time 
 ## Known problems
 
 - With the game paused, the hints can stay on screen and `X` / `F` can still enter the creator.
-- Entering the creator briefly shows a blue civilian (its starting body). Using the hologram figure instead
-  crashed the game.
+- Entering and leaving the creator are hidden behind the game's own splash art, read from your `GAME.DAT` (the mod's
+  character swap would be visible otherwise).
 - The Character Customization mod can crash on a loading screen (a stale player pointer in the Script Hook).
 - PlayStation and Switch icons, and Steam's controller detection, have not been tried with those controllers.
+- Entering the character creator has crashed the game twice; the cause is not known yet.
 - A game update can break any of this. The patcher refuses files that are not the versions above.
+
+## Notes
+
+`knowledge/` records what was learned about the game, the hook and the mods (start at
+`knowledge/INDEX.md`); `tools/` holds the scripts used to find it.
 
 ## Building
 

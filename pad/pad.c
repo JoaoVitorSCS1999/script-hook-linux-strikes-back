@@ -16,6 +16,9 @@
  *
  * Hints are hidden while the game world is not running (pause menu, loading screens).
  *
+ * Entering and leaving the creator, its character swap is hidden behind a full-screen curtain that follows
+ * the hook's fade.
+ *
  * It also draws a bar saying what each button or key does; like the game's prompts, it follows whatever was
  * used last: any key or the mouse, or any button, stick or trigger.
  */
@@ -47,6 +50,7 @@ static volatile ULONGLONG view_until;
 static volatile LONG keyboard_last;
 static volatile LONG exit_asked; /* the keyboard's "back" reached the customizer */
 static int back_key = VK_NUMPAD0;
+static volatile ULONGLONG enter_asked; /* when the customizer last saw the "enter the creator" key */
 
 static void say(const char *what, unsigned value) {
     FILE *f = fopen("ScriptHookPad.log", "a");
@@ -75,6 +79,8 @@ static SHORT answer(int mod, int vk) {
     if (latch[mod][vk] && GetTickCount64() - latch[mod][vk] < LATCH_MS)
         s |= 1;
     latch[mod][vk] = 0;
+    if (mod == MOD_CUSTOM && vk == 'F' && (s & 1))
+        enter_asked = GetTickCount64(); /* the mod only asks for it next to the hologram */
     return s;
 }
 static SHORT WINAPI key_for_custom(int vk) { return answer(MOD_CUSTOM, vk); }
@@ -434,6 +440,24 @@ static int world_paused(void) {
     return paused;
 }
 
+/* The creator swaps the player's character on the way in and out. Cover those two transitions, not the
+ * ones of the character loader. Returns the curtain's opacity. */
+static int creator_curtain(void) {
+    static int covering, was_fading;
+    BYTE *h = module_at("ScriptHookLSWSS.dll", HOOK_STAMP);
+    BYTE *c = module_at("CharacterCustomizer.dll", CUSTOM_STAMP);
+    int now_fading = fading();
+    if (now_fading && !was_fading && c)
+        covering = *(volatile int *)(c + 0x35f60) == 3 /* leaving */ || GetTickCount64() - enter_asked < 2000;
+    was_fading = now_fading;
+    if (!now_fading)
+        covering = 0;
+    if (!covering || !h)
+        return 0;
+    int level = *(volatile int *)(h + 0x5d050);
+    return level < 0 ? 0 : level > 255 ? 255 : level;
+}
+
 static void load_drawing(void) {
     HMODULE hook = GetModuleHandleA("ScriptHookLSWSS.dll");
     if (add_rect || !hook || stamp_of(hook) != HOOK_STAMP)
@@ -590,7 +614,9 @@ static DWORD WINAPI poll(LPVOID unused) {
             hint = keyboard_last ? HINT_KEY_PROMPT : HINT_PAD_PROMPT;
         if (world_paused() && !creator_menu())
             hint = HINT_NONE;
-        show_hint(fading() ? HINT_LOADING : hint);
+        int dark = icons ? creator_curtain() : 0;
+        glyphs_curtain(dark);
+        show_hint(dark ? HINT_NONE : fading() ? HINT_LOADING : hint);
         was_open = open;
         before = buttons;
     }

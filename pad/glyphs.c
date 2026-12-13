@@ -16,15 +16,18 @@
 static const struct {
     uint32_t offset, packed, size;
     const char *name;
-} source[FAMILIES + 1] = {
+} source[FAMILIES + 2] = {
     {158166289u, 484741u, 5592806u, "prompts/xone/xbox_dx11"},
     {158651030u, 542611u, 5592802u, "prompts/ps4/ps4_dx11"},
     {159590684u, 497130u, 5592802u, "prompts/ps5/ps5_dx11"},
     {159193641u, 397043u, 5592826u, "prompts/switchPro/switchPro_dx11"},
     {227514723u, 156924u, 5592798u, "prompts/pc/pc_dx11"}, /* SHEET_KEYS */
+    {155785296u, 796876u, 1037192u, "Saving Loading/Textures/SplashScreen_dx11"},
 };
+#define ART (FAMILIES + 1)
+#define ART_BYTES 1036800u /* BC1, 1920 x 1080, one level */
 
-static uint8_t *pixels[FAMILIES + 1]; /* the mip chain of each atlas */
+static uint8_t *pixels[FAMILIES + 2]; /* the mip chain of each atlas, and the art */
 
 /* Dark letters for the blank key, rendered once with the system font: 64-pixel cells in one row. */
 #define CELL 64
@@ -77,6 +80,7 @@ static uint8_t *unpack(int family) {
     if (!f)
         return NULL;
     uint32_t packed = source[family].packed, size = source[family].size;
+    size_t wanted = family == ART ? ART_BYTES : MIP_BYTES;
     uint8_t *in = malloc(packed), *out = malloc(size), *result = NULL;
     size_t at = 0, done = 0;
     if (in && out && !_fseeki64(f, source[family].offset, SEEK_SET) && fread(in, 1, packed, f) == packed) {
@@ -95,13 +99,13 @@ static uint8_t *unpack(int family) {
             done += u;
         }
     }
-    if (done == size && size > MIP_BYTES) {
-        size_t n = strlen(source[family].name), header = size - MIP_BYTES;
+    if (done == size && size > wanted) {
+        size_t n = strlen(source[family].name), header = size - wanted;
         for (size_t i = 0; i + n <= header; i++)
             if (!memcmp(out + i, source[family].name, n)) {
-                result = malloc(MIP_BYTES);
+                result = malloc(wanted);
                 if (result)
-                    memcpy(result, out + header, MIP_BYTES);
+                    memcpy(result, out + header, wanted);
                 break;
             }
     }
@@ -117,6 +121,8 @@ struct quad { float x, y, w, h, u, v, du, dv; int sheet; };
 static struct quad pending[QUADS], shown[QUADS];
 static int pending_count, shown_count, shown_family;
 static SRWLOCK lock = SRWLOCK_INIT;
+static volatile LONG curtain;
+void glyphs_curtain(int level) { curtain = level; }
 
 void glyphs_clear(void) { pending_count = 0; }
 /* x, y, w, h in screen pixels; u, v, du, dv as fractions of the sheet. */
@@ -149,13 +155,13 @@ void glyphs_publish(int family) {
 
 /* ---- drawing ---- */
 static const char shader[] =
-    "cbuffer q : register(b0) { float4 rect; float4 uv; };"
+    "cbuffer q : register(b0) { float4 rect; float4 uv; float4 tint; };"
     "Texture2D t : register(t0); SamplerState s : register(s0);"
     "struct v { float4 p : SV_Position; float2 uv : TEXCOORD; };"
     "v vs(uint i : SV_VertexID) { float2 c = float2(i & 1, i >> 1); v o;"
     "  o.p = float4((rect.x + c.x * rect.z) * 2 - 1, 1 - (rect.y + c.y * rect.w) * 2, 0, 1);"
     "  o.uv = uv.xy + c * uv.zw; return o; }"
-    "float4 ps(v i) : SV_Target { return t.Sample(s, i.uv); }";
+    "float4 ps(v i) : SV_Target { return t.Sample(s, i.uv) * tint; }";
 
 static struct {
     ID3D11Device *device;
@@ -166,7 +172,7 @@ static struct {
     ID3D11DepthStencilState *depth;
     ID3D11RasterizerState *raster;
     ID3D11SamplerState *sampler;
-    ID3D11ShaderResourceView *atlas[SHEETS];
+    ID3D11ShaderResourceView *atlas[SHEETS], *black, *art;
     int failed;
 } gpu;
 
@@ -185,7 +191,7 @@ static int setup(ID3D11Device *device) {
                                            NULL, &gpu.ps);
     ID3D10Blob_Release(v);
     ID3D10Blob_Release(p);
-    D3D11_BUFFER_DESC cb = {32, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
+    D3D11_BUFFER_DESC cb = {48, D3D11_USAGE_DEFAULT, D3D11_BIND_CONSTANT_BUFFER, 0, 0, 0};
     D3D11_BLEND_DESC bd = {0};
     bd.RenderTarget[0] = (D3D11_RENDER_TARGET_BLEND_DESC){
         TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD,
@@ -204,6 +210,25 @@ static int setup(ID3D11Device *device) {
         FAILED(ID3D11Device_CreateRasterizerState(device, &rd, &gpu.raster)) ||
         FAILED(ID3D11Device_CreateSamplerState(device, &sd, &gpu.sampler)))
         return 0;
+    static const uint32_t ink = 0xff000000u;
+    D3D11_TEXTURE2D_DESC one = {1, 1, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
+                                D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+    D3D11_SUBRESOURCE_DATA odata = {&ink, 4, 0};
+    ID3D11Texture2D *ot = NULL;
+    if (SUCCEEDED(ID3D11Device_CreateTexture2D(device, &one, &odata, &ot))) {
+        ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)ot, NULL, &gpu.black);
+        ID3D11Texture2D_Release(ot);
+    }
+    if (pixels[ART]) {
+        D3D11_TEXTURE2D_DESC ad = {1920, 1080, 1, 1, DXGI_FORMAT_BC1_UNORM, {1, 0},
+                                   D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
+        D3D11_SUBRESOURCE_DATA adata = {pixels[ART], 1920 / 4 * 8, 0};
+        ID3D11Texture2D *at = NULL;
+        if (SUCCEEDED(ID3D11Device_CreateTexture2D(device, &ad, &adata, &at))) {
+            ID3D11Device_CreateShaderResourceView(device, (ID3D11Resource *)at, NULL, &gpu.art);
+            ID3D11Texture2D_Release(at);
+        }
+    }
     D3D11_TEXTURE2D_DESC ld = {CELL * LETTERS, CELL, 1, 1, DXGI_FORMAT_R8G8B8A8_UNORM, {1, 0},
                                D3D11_USAGE_IMMUTABLE, D3D11_BIND_SHADER_RESOURCE, 0, 0};
     D3D11_SUBRESOURCE_DATA ldata = {letters, CELL * LETTERS * 4, 0};
@@ -241,7 +266,8 @@ static void draw(IDXGISwapChain *chain) {
     int count = shown_count, family = shown_family;
     memcpy(quads, shown, sizeof quads);
     ReleaseSRWLockShared(&lock);
-    if (!count || gpu.failed)
+    int dark = curtain;
+    if ((!count && !dark) || gpu.failed)
         return;
     ID3D11Device *device = NULL;
     if (FAILED(IDXGISwapChain_GetDevice(chain, &IID_ID3D11Device, (void **)&device)))
@@ -276,7 +302,7 @@ static void draw(IDXGISwapChain *chain) {
         ID3D11GeometryShader *old_gs = NULL;
         ID3D11HullShader *old_hs = NULL;
         ID3D11DomainShader *old_ds = NULL;
-        ID3D11Buffer *old_vcb = NULL;
+        ID3D11Buffer *old_vcb = NULL, *old_pcb = NULL;
         ID3D11InputLayout *old_layout = NULL;
         D3D11_PRIMITIVE_TOPOLOGY old_topology;
         D3D11_VIEWPORT old_viewports[16];
@@ -295,6 +321,7 @@ static void draw(IDXGISwapChain *chain) {
         ID3D11DeviceContext_HSGetShader(c, &old_hs, NULL, NULL);
         ID3D11DeviceContext_DSGetShader(c, &old_ds, NULL, NULL);
         ID3D11DeviceContext_VSGetConstantBuffers(c, 0, 1, &old_vcb);
+        ID3D11DeviceContext_PSGetConstantBuffers(c, 0, 1, &old_pcb);
         ID3D11DeviceContext_IAGetInputLayout(c, &old_layout);
         ID3D11DeviceContext_IAGetPrimitiveTopology(c, &old_topology);
 
@@ -311,14 +338,22 @@ static void draw(IDXGISwapChain *chain) {
         ID3D11DeviceContext_HSSetShader(c, NULL, NULL, 0);
         ID3D11DeviceContext_DSSetShader(c, NULL, NULL, 0);
         ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &gpu.constants);
+        ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &gpu.constants);
         ID3D11DeviceContext_IASetInputLayout(c, NULL);
         ID3D11DeviceContext_IASetPrimitiveTopology(c, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        ID3D11ShaderResourceView *cover = gpu.art ? gpu.art : gpu.black;
+        if (dark && cover) {
+            float k[12] = {0, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, dark / 255.0f};
+            ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &cover);
+            ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)gpu.constants, 0, NULL, k, 0, 0);
+            ID3D11DeviceContext_Draw(c, 4, 0);
+        }
         for (int i = 0; i < count; i++) {
             int sheet = quads[i].sheet < 0 ? family : quads[i].sheet;
             if (!gpu.atlas[sheet])
                 continue;
-            float k[8] = {quads[i].x / 1920, quads[i].y / 1080, quads[i].w / 1920, quads[i].h / 1080,
-                          quads[i].u, quads[i].v, quads[i].du, quads[i].dv};
+            float k[12] = {quads[i].x / 1920, quads[i].y / 1080, quads[i].w / 1920, quads[i].h / 1080,
+                           quads[i].u, quads[i].v, quads[i].du, quads[i].dv, 1, 1, 1, 1};
             ID3D11DeviceContext_PSSetShaderResources(c, 0, 1, &gpu.atlas[sheet]);
             ID3D11DeviceContext_UpdateSubresource(c, (ID3D11Resource *)gpu.constants, 0, NULL, k, 0, 0);
             ID3D11DeviceContext_Draw(c, 4, 0);
@@ -337,13 +372,14 @@ static void draw(IDXGISwapChain *chain) {
         ID3D11DeviceContext_HSSetShader(c, old_hs, NULL, 0);
         ID3D11DeviceContext_DSSetShader(c, old_ds, NULL, 0);
         ID3D11DeviceContext_VSSetConstantBuffers(c, 0, 1, &old_vcb);
+        ID3D11DeviceContext_PSSetConstantBuffers(c, 0, 1, &old_pcb);
         ID3D11DeviceContext_IASetInputLayout(c, old_layout);
         ID3D11DeviceContext_IASetPrimitiveTopology(c, old_topology);
         for (int i = 0; i < 8; i++)
             RELEASE(old_targets[i]);
         RELEASE(old_dsv); RELEASE(old_blend); RELEASE(old_depth); RELEASE(old_raster); RELEASE(old_sampler);
         RELEASE(old_view); RELEASE(old_vs); RELEASE(old_ps); RELEASE(old_gs); RELEASE(old_hs);
-        RELEASE(old_ds); RELEASE(old_vcb); RELEASE(old_layout);
+        RELEASE(old_ds); RELEASE(old_vcb); RELEASE(old_pcb); RELEASE(old_layout);
     }
     /* nothing of the back buffer may stay referenced, or the game could not resize it */
     RELEASE(target);
@@ -369,9 +405,9 @@ int glyphs_ready(uint8_t *hook, void (*log)(const char *, unsigned)) {
             return 0;
         loaded = 1;
         render_letters();
-        for (int f = 0; f < FAMILIES + 1; f++) {
+        for (int f = 0; f < FAMILIES + 2; f++) {
             pixels[f] = unpack(f);
-            log("button atlas read", pixels[f] != NULL);
+            log(f == ART ? "splash art read" : "button atlas read", pixels[f] != NULL);
         }
     }
     /* The hook's detour ends by calling through this pointer, after drawing its own text. */

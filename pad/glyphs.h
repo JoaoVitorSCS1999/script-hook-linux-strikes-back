@@ -32,4 +32,6 @@ void glyphs_add_enter(int x, int y, int size);
 void glyphs_add_backspace(int x, int y, int height);
 int glyphs_have_keys(void);
 void glyphs_publish(int family);
+/* The game's splash art over the whole frame (black if it cannot be read): 0 none, 255 opaque. */
+void glyphs_curtain(int level);
 #endif
