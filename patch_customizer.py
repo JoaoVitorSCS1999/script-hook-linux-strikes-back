@@ -33,15 +33,5 @@ d[at + 1] = 10
 at = 0x1800179aa - TEXT_DELTA
 assert bytes(d[at:at + 8]) == bytes.fromhex('c7442448ff000000'), 'unexpected bytes at the prompt alpha'
 d[at + 4] = 0
-# The creator's starting body is the "Civilian (Unarmed)" class, a blue Duros: use the hologram figure that
-# marks the creator's entrance instead. (This also changes what that class gives when picked.)
-DUROS = b'Chars/Minifig/Civ_Coruscant/Civ_Coruscant_Duros_A.prefab_baked'
-HOLOGRAM = b'Chars/Minifig/Hologram/Hologram.prefab_baked'
-assert d.count(DUROS + b'\0') == 1, 'base character path not found'
-i = d.find(DUROS)
-d[i:i + len(DUROS)] = HOLOGRAM.ljust(len(DUROS), b'\0')
-at = 0x180001db7 - TEXT_DELTA  # lea r8d,[rbx+length], rbx = 0
-assert bytes(d[at:at + 4]) == bytes([0x44, 0x8d, 0x43, len(DUROS)]), 'unexpected bytes at the path length'
-d[at + 3] = len(HOLOGRAM)
 open(dst, 'wb').write(d)
 print('patched')

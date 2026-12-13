@@ -65,8 +65,7 @@ JetPack (`patch_jetpack.py`):
 Character Customization (`patch_customizer.py`):
 
 - 10 rows in every creator menu instead of 3;
-- the "PRESS [F]" line in the middle of the screen is replaced by a button hint;
-- the creator starts from the hologram figure instead of a blue civilian.
+- the "PRESS [F]" line in the middle of the screen is replaced by a button hint.
 
 Plugin (`pad/`): controller input, button hints with the icons read at run time from your `GAME.DAT`, and a
 "Loading..." notice.
@@ -74,7 +73,8 @@ Plugin (`pad/`): controller input, button hints with the icons read at run time 
 ## Known problems
 
 - With the game paused, the hints can stay on screen and `X` / `F` can still enter the creator.
-- The hologram as the creator's starting body is new and not yet verified in game.
+- Entering the creator briefly shows a blue civilian (its starting body). Using the hologram figure instead
+  crashed the game.
 - The Character Customization mod can crash on a loading screen (a stale player pointer in the Script Hook).
 - PlayStation and Switch icons, and Steam's controller detection, have not been tried with those controllers.
 - A game update can break any of this. The patcher refuses files that are not the versions above.
