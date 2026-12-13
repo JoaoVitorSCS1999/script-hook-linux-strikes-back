@@ -1,0 +1,5 @@
+drag-and-drop/
+dist/
+__pycache__/
+*.orig
+*.log
