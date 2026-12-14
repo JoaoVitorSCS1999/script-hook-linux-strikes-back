@@ -3,15 +3,41 @@
 Makes the *LEGO Star Wars: The Skywalker Saga* script mods work on Linux (Steam + Proton), and adds
 controller support with the game's own button icons.
 
-This project ships **no game files and no other author's mods**. You download the Script Hook and the mods
-from their authors; `patch.py` fixes your own copies, and a small plugin of ours is added next to them.
+## All-in-one installation
 
-Tested with Proton 11 and game build 11152800 (`LEGOSTARWARSSKYWALKERSAGA_DX11.exe`). Not tested on Windows.
+Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1, controller support and 13 character presets. No other mod downloads or terminal commands are needed.
+
+1. Close the game. In Steam select **Manage → Browse local files**. Back up existing mod files and the scripts folder outside the game directory.
+2. Extract the ZIP beside the game executable. Merge the scripts folder. Replace old mod DLLs, but keep your character saves, CustomizerData.dat and settings when upgrading.
+3. In Steam, open **Properties → General → Launch Options** and enter
+
+   `WINEDLLOVERRIDES="dinput8=n,b" %command%`
+
+4. Launch in borderless or windowed mode. After loading, press **F2** or **View + D-pad Up**. Choose **1 / Y** for characters or **2 / X** for JetPack. **F4** and **F3** still open the individual menus.
+
+For Steam on Linux with Proton, game build 11152800. Live gameplay testing of this combined build is pending. Avoid opening menus during loading. Entering the character creator may crash the game.
+
+Original Script Hook by LestatRhodes. Character Customization and JetPack by jedijosh920. This is an unofficial Linux adaptation.
+
+Build the combined archive with `bash build.sh unified` using the original extracted
+mod folders beside the repository and both modules enabled in `unified.ini`.
+The following alternative installation methods are for separate copies of the mods.
+Use only one installation method.
 
 ## Drag-and-drop installation (experimental)
 
-Download `linux-strikes-back-drop.zip` and follow [INSTALL.txt](INSTALL.txt). No terminal or Python is needed by players. Live Proton testing of this loader is pending. This replaces the original loader and applies the same fixes on disk at launch. Use only one installation method. Developers can run `bash build.sh drop` with the original extracted folders beside this repository, Python 3, GNU binutils and MinGW-w64.
-## Requirements
+For the older patch-only method, use `linux-strikes-back-drop.zip` from v0.3.0 and follow [INSTALL.txt](INSTALL.txt). No terminal or Python is needed by players. Live Proton testing of this loader is pending. This replaces the original loader and applies the same fixes on disk at launch. Use only one installation method. Developers can run `bash build.sh drop` with the original extracted folders beside this repository, Python 3, GNU binutils and MinGW-w64.
+
+
+## Unified local installation (experimental)
+
+Run `bash build.sh` with MinGW-w64 installed. Keep the original extracted mod folders beside this repository, or supply their parent with `--sources PATH`. Edit `unified.ini` and run `python3 unified.py` with the game closed. Pass the game folder explicitly for other Steam libraries. Use this instead of the manual installation below. Set Steam launch options to `WINEDLLOVERRIDES="dinput8=n,b" %command%`.
+
+F2 or View + D-pad Up toggles the menu. Choose 1 or Y for characters, 2 or X for jetpack, B to close. The original shortcuts still work. Avoid loading screens. Entering the character creator can crash the game on this build.
+
+Reapply after changing the module switches. This replaces the two module DLLs, loader, hook, font and pad plugin, keeping the first originals in `.lsw-unified`. Run `python3 unified.py --undo` before installing other versions. Settings and character files stay in place.
+
+## Manual patcher requirements
 
 - The game on Steam, run with Proton.
 - From Nexus Mods, by their authors:
@@ -22,10 +48,10 @@ Download `linux-strikes-back-drop.zip` and follow [INSTALL.txt](INSTALL.txt). No
 
 No DirectX SDK or Visual C++ Redistributable install is needed: Proton and DXVK provide those libraries.
 
-## Install
+## Manual patcher installation
 
 1. Copy the Script Hook into the game folder and each mod into its `scripts/` folder, as their pages say.
-2. Download `script-hook-linux-strikes-back.zip` from the Releases page and extract it anywhere.
+2. Download `script-hook-linux-strikes-back.zip` from the v0.2.0 release and extract it anywhere.
 3. With the game closed:
    ```sh
    python3 patch.py "$HOME/.local/share/Steam/steamapps/common/LEGO Star Wars - The Skywalker Saga"
@@ -105,3 +131,12 @@ game has focus. Do not share a log without reading it.
 
 The Script Hook and both mods are the work of their authors. LEGO and Star Wars are trademarks of their
 owners. This is an unofficial fan project, not affiliated with any of them.
+
+## Optional independent editor build
+
+Build the sibling CharacterCustomizer project with its Windows instructions,
+then rebuild the pad. With the game closed, use
+`python3 unified.py --experimental-customizer` for the development version.
+Run the normal installer to switch back. This mode supports file editing and
+an experimental base change. It does not apply custom parts or animations
+to the live player. The original version remains the default.

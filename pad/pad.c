@@ -83,7 +83,9 @@ static SHORT answer(int mod, int vk) {
         enter_asked = GetTickCount64(); /* the mod only asks for it next to the hologram */
     return s;
 }
-static SHORT WINAPI key_for_custom(int vk) { return answer(MOD_CUSTOM, vk); }
+static SHORT WINAPI key_for_custom(int vk) {
+    return answer(MOD_CUSTOM, vk);
+}
 static SHORT WINAPI key_for_jet(int vk) { return answer(MOD_JET, vk); }
 
 static DWORD WINAPI state_for_game(DWORD user, XINPUT_STATE *state) {
@@ -97,7 +99,7 @@ static DWORD WINAPI state_for_game(DWORD user, XINPUT_STATE *state) {
     } else {
         /* View is held back so View+Y / View+X do not open the game's own screen; a tap is replayed. */
         if (state->Gamepad.wButtons & XINPUT_GAMEPAD_BACK)
-            state->Gamepad.wButtons &= (WORD)~(XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_X | XINPUT_GAMEPAD_Y);
+            state->Gamepad.wButtons &= (WORD)~(XINPUT_GAMEPAD_BACK | XINPUT_GAMEPAD_X | XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_DPAD_UP);
         if (GetTickCount64() < view_until)
             state->Gamepad.wButtons |= XINPUT_GAMEPAD_BACK;
     }
@@ -153,7 +155,9 @@ static BYTE *creator_menu(void) {
     BYTE *c = module_at("CharacterCustomizer.dll", CUSTOM_STAMP);
     return c ? *(BYTE **)(c + 0x36340) : NULL;
 }
+static int (*custom_visible)(void);
 static int menu_open(void) {
+    if (custom_visible && custom_visible()) return 1;
     BYTE *c = module_at("CharacterCustomizer.dll", CUSTOM_STAMP);
     BYTE *j = module_at("LSWSSJetPackMod.dll", JET_STAMP);
     return creator_menu() || (c && *(void **)(c + 0x364c0)) || (j && *(void **)(j + 0xf9e0));
@@ -310,7 +314,7 @@ static int cross(int x, int y) {
 }
 
 enum { HINT_NONE, HINT_PAD_MENU, HINT_PAD_ROOT, HINT_KEY_MENU, HINT_KEY_ROOT, HINT_PAD_NAME, HINT_KEY_NAME,
-       HINT_PAD_PROMPT, HINT_KEY_PROMPT, HINT_LOADING };
+       HINT_PAD_PROMPT, HINT_KEY_PROMPT, HINT_LOADING, HINT_HUB = 16 };
 
 #define ROW 990      /* top of the caps */
 #define LEFT 56      /* "back" side, as in the game */
@@ -332,6 +336,23 @@ static void show_hint(int which) {
     glyphs_publish(family);
     const int text_y = ROW + 6;
     int x = left;
+    if (which >= HINT_HUB) {
+        int mask = which - HINT_HUB;
+        box(715, 374, 490, 332, 18);
+        box(715, 374, 490, 5, 230);
+        write("MODS", 960, 400, 1.6f, 1, 255, 216, 64);
+        if (mask & 1) {
+            label("1 / Y", 750, 478);
+            label("CHARACTERS", 895, 478);
+        }
+        if (mask & 2) {
+            label("2 / X", 750, 542);
+            label("JETPACK", 895, 542);
+        }
+        label("F2 / B", 750, 620);
+        label("CLOSE", 895, 620);
+        return;
+    }
     switch (which) {
     case HINT_PAD_MENU:
     case HINT_PAD_ROOT:
@@ -481,10 +502,18 @@ static void type_save_name(void) {
 
 struct binding { WORD button; int vk; int repeats; };
 
+static volatile LONG hub, hub_key;
+
 /* Any key or mouse use. Low-level hooks only watch: unlike GetAsyncKeyState they take nothing from the mods. */
 static LRESULT CALLBACK on_keyboard(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) && game_focused())
+    if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) && game_focused()) {
         keyboard_last = 1;
+        DWORD vk = ((KBDLLHOOKSTRUCT *)lp)->vkCode;
+        if (hub && (vk == '1' || vk == '2')) {
+            InterlockedExchange(&hub_key, vk);
+            return 1;
+        }
+    }
     return CallNextHookEx(NULL, code, wp, lp);
 }
 static LRESULT CALLBACK on_mouse(int code, WPARAM wp, LPARAM lp) {
@@ -523,17 +552,27 @@ static DWORD WINAPI poll(LPVOID unused) {
         {XINPUT_GAMEPAD_B, GetPrivateProfileIntA("KEYS", "MENU_KEY_BACK", VK_NUMPAD0, cc), 0},
     };
     back_key = menu[3].vk;
+    HMODULE last_custom = NULL, last_jet = NULL;
+    ULONGLONG recheck = 0;
+    int f2_before = 0;
     WORD before = 0;
     int held[256] = {0}, combo = 0, wait_release = 0, was_open = 0;
     ULONGLONG since[4] = {0}, repeated[4] = {0};
 
     for (;; Sleep(8)) {
         HMODULE custom = GetModuleHandleA("CharacterCustomizer.dll"), jet = GetModuleHandleA("LSWSSJetPackMod.dll");
-        /* Every pass, so a script reload is picked up. */
-        if (custom && redirect(custom, "USER32.dll", "GetAsyncKeyState", 0, key_for_custom))
-            say("customizer keys redirected", 1);
-        if (jet && redirect(jet, "USER32.dll", "GetAsyncKeyState", 0, key_for_jet))
-            say("jetpack keys redirected", 1);
+        /* Check new modules immediately. A same-address reload needs a periodic check. */
+        ULONGLONG now = GetTickCount64();
+        if (custom != last_custom || jet != last_jet || now >= recheck) {
+            custom_visible = custom ? (int (*)(void))(void *)GetProcAddress(custom, "CCMenuVisible") : NULL;
+            if (custom && redirect(custom, "USER32.dll", "GetAsyncKeyState", 0, key_for_custom))
+                say("customizer keys redirected", 1);
+            if (jet && redirect(jet, "USER32.dll", "GetAsyncKeyState", 0, key_for_jet))
+                say("jetpack keys redirected", 1);
+            last_custom = custom;
+            last_jet = jet;
+            recheck = now + 250;
+        }
 
         XINPUT_STATE s;
         WORD buttons = 0;
@@ -543,17 +582,41 @@ static DWORD WINAPI poll(LPVOID unused) {
                 if (pad_in_use(&s.Gamepad) && game_focused())
                     keyboard_last = 0;
             }
-        if (!game_focused())
+        int focused = game_focused();
+        if (!focused)
             buttons = 0;
         WORD pressed = buttons & (WORD)~before;
         int open = menu_open(), typing = typing_name();
-        ULONGLONG now = GetTickCount64();
         if (pressed) {
             say("pad pressed", pressed);
         }
 
         int want[256] = {0};
-        if (buttons & XINPUT_GAMEPAD_BACK) {
+        int paused = world_paused(), loading = fading();
+        int f2 = focused && (GetAsyncKeyState(VK_F2) & 0x8000);
+        int toggle = (f2 && !f2_before) ||
+                     ((buttons & XINPUT_GAMEPAD_BACK) && (pressed & XINPUT_GAMEPAD_DPAD_UP));
+        f2_before = f2;
+        LONG choice = InterlockedExchange(&hub_key, 0);
+        int available = (custom ? 1 : 0) | (jet ? 2 : 0);
+        if (!focused || paused || open || typing || !available || loading)
+            hub = 0;
+        else if (toggle)
+            hub = !hub;
+        if (hub || toggle) {
+            if (buttons & XINPUT_GAMEPAD_BACK) combo = 1;
+            if (pressed & XINPUT_GAMEPAD_B) hub = 0;
+            if (hub && !toggle) {
+                if (custom && (choice == '1' || (pressed & XINPUT_GAMEPAD_Y))) {
+                    want[open_custom & 255] = 1;
+                    hub = 0;
+                } else if (jet && (choice == '2' || (pressed & XINPUT_GAMEPAD_X))) {
+                    want[open_jet & 255] = 1;
+                    hub = 0;
+                }
+            }
+            wait_release = 1;
+        } else if (buttons & XINPUT_GAMEPAD_BACK) {
             if (buttons & XINPUT_GAMEPAD_Y) want[open_custom & 255] = 1, combo = 1;
             if (buttons & XINPUT_GAMEPAD_X) want[open_jet & 255] = 1, combo = 1;
         } else {
@@ -595,7 +658,7 @@ static DWORD WINAPI poll(LPVOID unused) {
             wait_release = 1;
         if (!buttons)
             wait_release = 0;
-        block_game = open || typing || wait_release;
+        block_game = hub || open || typing || wait_release;
 
         load_drawing();
         icons = glyphs_ready(module_at("ScriptHookLSWSS.dll", HOOK_STAMP), say);
@@ -612,11 +675,12 @@ static DWORD WINAPI poll(LPVOID unused) {
                    : (keyboard_last ? HINT_KEY_MENU : HINT_PAD_MENU);
         else if (creator_prompt_shown())
             hint = keyboard_last ? HINT_KEY_PROMPT : HINT_PAD_PROMPT;
-        if (world_paused() && !creator_menu())
+        if (hub) hint = HINT_HUB + available;
+        if (paused && !creator_menu())
             hint = HINT_NONE;
         int dark = icons ? creator_curtain() : 0;
         glyphs_curtain(dark);
-        show_hint(dark ? HINT_NONE : fading() ? HINT_LOADING : hint);
+        show_hint(dark ? HINT_NONE : loading ? HINT_LOADING : hint);
         was_open = open;
         before = buttons;
     }

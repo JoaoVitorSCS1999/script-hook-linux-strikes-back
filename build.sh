@@ -18,3 +18,4 @@ if [ "${1:-}" = release ]; then
     echo "dist/$name.zip"
 fi
 if [ "${1:-}" = drop ]; then python3 package_drop.py; fi
+if [ "${1:-}" = unified ]; then python3 package_unified.py; fi
