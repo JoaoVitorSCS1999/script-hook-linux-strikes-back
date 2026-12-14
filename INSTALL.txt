@@ -1,0 +1,27 @@
+Script Hook: Linux Strikes Back | Steam + Proton | game build 11152800
+
+1. Close the game. Install the original Script Hook from its author.
+   Optionally install Character Customization 1.0.1 and/or JetPack 1.2.1.
+   Use clean originals. Undo any older Linux installer first.
+2. In Steam choose Manage > Browse local files. Move the original dinput8.dll
+   somewhere safe outside the game folder. Back up any existing LSWSSPad settings.
+3. Drag dinput8.dll and scripts from this ZIP beside the game's EXE.
+   Merge the scripts folder, keeping its other contents.
+4. In Steam > Properties > General > Launch Options enter
+   WINEDLLOVERRIDES="dinput8=n,b" %command%
+5. Launch in borderless or windowed mode. After loading, press F4 for
+   Character Customization or F3 for JetPack if installed.
+
+First launch patches supported DLLs on disk, preserving .lsb-original backups
+beside each file. Check Linux-Strikes-Back.log if the menu does not appear.
+An unsupported DLL or backup can stop Script Hook loading. Earlier files may
+already be patched. Restore clean originals before retrying.
+After an interrupted launch, close the game and move leftover .lsb-new files
+out of the game folder before retrying. Keep all .lsb-original backups.
+Entering the character creator can crash. Avoid menus during loading.
+
+Uninstall with the game closed. Remove this dinput8.dll and restore the saved
+loader. Remove scripts/LSWSSPad.dll and scripts/LSWSSPad.ini. For each
+.lsb-original backup, move the corresponding patched DLL aside and rename the
+backup to remove .lsb-original. Keep any newer versions you installed separately.
+Restore your previous Steam launch options and any saved settings.

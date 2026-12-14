@@ -8,6 +8,9 @@ from their authors; `patch.py` fixes your own copies, and a small plugin of ours
 
 Tested with Proton 11 and game build 11152800 (`LEGOSTARWARSSKYWALKERSAGA_DX11.exe`). Not tested on Windows.
 
+## Drag-and-drop installation (experimental)
+
+Download `linux-strikes-back-drop.zip` and follow [INSTALL.txt](INSTALL.txt). No terminal or Python is needed by players. Live Proton testing of this loader is pending. This replaces the original loader and applies the same fixes on disk at launch. Use only one installation method. Developers can run `bash build.sh drop` with the original extracted folders beside this repository, Python 3, GNU binutils and MinGW-w64.
 ## Requirements
 
 - The game on Steam, run with Proton.

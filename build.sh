@@ -17,3 +17,4 @@ if [ "${1:-}" = release ]; then
     (cd dist && zip -qr "$name.zip" "$name")
     echo "dist/$name.zip"
 fi
+if [ "${1:-}" = drop ]; then python3 package_drop.py; fi
