@@ -43,3 +43,4 @@ if __name__ == '__main__':
             for plugin in PLUGIN:
                 z.write(Path('dist/plugins') / plugin, 'scripts/' + plugin)
             z.write('INSTALL.txt')
+            z.write('dist/MinHook-LICENSE.txt', 'MinHook-LICENSE.txt')

@@ -1,9 +1,15 @@
 """CharacterCustomizer.dll: every menu of the character creator shows 10 rows instead of 3."""
+import hashlib
 import sys
 src, dst = sys.argv[1], sys.argv[2]
 d = bytearray(open(src, 'rb').read())
+if hashlib.sha256(d).hexdigest() != '22df020ac65eb79fca3b1deb46077a63c57f5b1a5e37cb0fc315a302238b77f5':
+    sys.exit("Expected original Character Customization 1.0.1")
 TEXT_DELTA = 0x180001000 - 0x400  # .text virtual address minus file offset
 for va, old, new in (
+        # Reserve one extra class row. The original constructor still copies exactly 20.
+        (0x180002497, 'b900050000', 'b940050000'),
+        (0x1800024b2, '488d8800050000', '488d8840050000'),
         (0x18000b7ab, 'b903000000', 'b90a000000'),  # rows of a new menu
         (0x18000b8f9, '4883f903', '4883f90a'),      # panel height: up to 10 rows
         (0x18000b8ff, '8d4e02', '8d4e09'),          # panel height: longer lists

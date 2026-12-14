@@ -5,7 +5,7 @@ from patch import TARGETS
 with tempfile.TemporaryDirectory() as folder:
     game = Path(folder)
     with zipfile.ZipFile('dist/linux-strikes-back-drop.zip') as z:
-        assert set(z.namelist()) == {'dinput8.dll','scripts/LSWSSPad.dll','scripts/LSWSSPad.ini','INSTALL.txt'}
+        assert set(z.namelist()) == {'dinput8.dll','scripts/LSWSSPad.dll','scripts/LSWSSPad.ini','INSTALL.txt','MinHook-LICENSE.txt'}
         z.extractall(game)
     probe = game / 'probe.exe'
     subprocess.run(['x86_64-w64-mingw32-gcc','-x','c','-','-o',probe,'-ldinput8','-ldxguid'],input=b"""

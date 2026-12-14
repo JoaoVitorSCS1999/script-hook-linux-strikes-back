@@ -8,7 +8,7 @@
  * scripts/LSWSSPad.ini: [PROMPTS] Style=auto|xbox|ps4|ps5|switch.
  *
  *   View+Y  customizer menu       D-pad up/down  move      A  select
- *   View+X  jetpack menu          B              back      X  the creator's [F] prompt
+ *   View+X  jetpack menu          B              back      B  the creator's [F] prompt
  *   While the creator asks for a save name, A types a name ("PAD xx") and confirms.
  *   B (or the keyboard's back key) on the creator's first page leaves the creator.
  *
@@ -33,6 +33,8 @@
 #define HOOK_STAMP 0x64dab915u
 #define JET_STAMP 0x62996574u
 #define CUSTOM_STAMP 0x629a93a9u
+#include "folders.h"
+#include "creator.h"
 
 #define LATCH_MS 200   /* a press nobody reads in this time is dropped */
 #define REPEAT_AFTER 400
@@ -83,7 +85,9 @@ static SHORT answer(int mod, int vk) {
         enter_asked = GetTickCount64(); /* the mod only asks for it next to the hologram */
     return s;
 }
+static void setup_creator(void);
 static SHORT WINAPI key_for_custom(int vk) {
+    setup_creator();
     return answer(MOD_CUSTOM, vk);
 }
 static SHORT WINAPI key_for_jet(int vk) { return answer(MOD_JET, vk); }
@@ -394,7 +398,7 @@ static void show_hint(int which) {
         label("SAVE", RIGHT - 80 - 80, text_y);
         break;
     case HINT_PAD_PROMPT:
-        x += cap("X", x, ROW, 1) + 10;
+        x += cap("B", x, ROW, 1) + 10;
         label("CUSTOMIZER", x, text_y);
         break;
     case HINT_KEY_PROMPT:
@@ -489,6 +493,45 @@ static void load_drawing(void) {
     add_rect = (add_rect_fn)(void *)GetProcAddress(hook, "AddDrawRect");
 }
 
+/* The native menu owns removal of the rectangle returned by this callback. */
+static int menu_rect(float x,float y,float w,float h,int r,int g,int b,int a,char flag) {
+    if (x==0.725f && y==0.04f && w==0.11f && r==233 && g==255 && b==255 &&
+        custom_base && custom_base==module_at("CharacterCustomizer.dll",CUSTOM_STAMP)) {
+        CCMenu *active=*current(1);
+        for (Page *p=roots[1]; p; p=p->child) {
+            if (&p->menu==active && p->width>211) {
+                w=p->width/1920.0f;
+                x=0.78f-w/2;
+                break;
+            }
+        }
+    }
+    return add_rect(x,y,w,h,r,g,b,a,flag);
+}
+
+/* Initialize on the customizer's own input thread before opening a menu. */
+static void setup_creator(void) {
+    BYTE *base=module_at("CharacterCustomizer.dll",CUSTOM_STAMP);
+    if (!base) return;
+    static ULONGLONG retry;
+    if (base[0x1d0d0]==0x48 && base[0x1d0d1]==0x83) {
+        retry=0;
+        if (install_folders(base)) say("customizer folders",1);
+    }
+    if (GetTickCount64()>=retry) {
+        retry=GetTickCount64()+1000;
+        if (add_ventress(base)) {
+            say("Ventress class",1);
+            retry=UINT64_MAX;
+        }
+    }
+    if (base!=custom_base) return;
+    if (!*current(0)) save_dir[0]=0;
+    if (add_rect && *(add_rect_fn *)(base+0x363a8)==add_rect)
+        InterlockedCompareExchangePointer((void *volatile *)(base+0x363a8),
+                                          (void *)menu_rect,(void *)add_rect);
+}
+
 static void type_save_name(void) {
     unsigned n = (unsigned)(GetTickCount64() / 1000);
     int keys[] = {'P', 'A', 'D', VK_SPACE, 'A' + (int)(n / 26 % 26), 'A' + (int)(n % 26), VK_RETURN};
@@ -541,7 +584,13 @@ static int pad_in_use(const XINPUT_GAMEPAD *g) {
            abs(g->sThumbLY) > 12000 || abs(g->sThumbRX) > 12000 || abs(g->sThumbRY) > 12000;
 }
 
+/* The native F handler tests the press edge and then queries key-down again.
+ * Keep F down through its next 10 ms poll, including short physical taps. */
+static int station_press(WORD pressed,int at_station,int wait_release) {
+    return at_station && !wait_release && (pressed & XINPUT_GAMEPAD_B);
+}
 static DWORD WINAPI poll(LPVOID unused) {
+    ULONGLONG station_until=0;
     const char *cc = ".\\scripts\\CharacterCustomizer.ini", *jp = ".\\scripts\\LSWSSJetPackMod.ini";
     int open_custom = GetPrivateProfileIntA("KEYS", "OPEN_CHARACTER_MENU_KEY", VK_F4, cc);
     int open_jet = GetPrivateProfileIntA("KEYS", "OPEN_MENU_KEY", VK_F3, jp);
@@ -593,6 +642,7 @@ static DWORD WINAPI poll(LPVOID unused) {
 
         int want[256] = {0};
         int paused = world_paused(), loading = fading();
+        int at_station = focused && !open && !typing && !paused && !loading && creator_prompt_shown();
         int f2 = focused && (GetAsyncKeyState(VK_F2) & 0x8000);
         int toggle = (f2 && !f2_before) ||
                      ((buttons & XINPUT_GAMEPAD_BACK) && (pressed & XINPUT_GAMEPAD_DPAD_UP));
@@ -642,10 +692,13 @@ static DWORD WINAPI poll(LPVOID unused) {
                         press(menu[i].vk);
                     }
                 }
-            } else if (!open && !wait_release && (buttons & XINPUT_GAMEPAD_X)) {
-                want['F'] = 1;
+            } else if (station_press(pressed,at_station,wait_release)) {
+                station_until=now+120;
+                wait_release = 1;
             }
         }
+        if (!focused || paused || loading || open || typing || hub) station_until=0;
+        if (now<station_until) want['F']=1;
         /* The same key from the keyboard leaves the creator too. */
         if (InterlockedExchange(&exit_asked, 0) && creator_at_first_page() && !typing)
             exit_creator(menu[1].vk, menu[2].vk);
@@ -673,7 +726,7 @@ static DWORD WINAPI poll(LPVOID unused) {
         else if (open)
             hint = creator_at_first_page() ? (keyboard_last ? HINT_KEY_ROOT : HINT_PAD_ROOT)
                    : (keyboard_last ? HINT_KEY_MENU : HINT_PAD_MENU);
-        else if (creator_prompt_shown())
+        else if (at_station)
             hint = keyboard_last ? HINT_KEY_PROMPT : HINT_PAD_PROMPT;
         if (hub) hint = HINT_HUB + available;
         if (paused && !creator_menu())

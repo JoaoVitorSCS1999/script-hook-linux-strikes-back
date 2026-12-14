@@ -3,6 +3,10 @@
 Makes the *LEGO Star Wars: The Skywalker Saga* script mods work on Linux (Steam + Proton), and adds
 controller support with the game's own button icons.
 
+## Building the controller plugin
+
+Set `MINHOOK_DIR` to the source directory of [MinHook](https://github.com/TsudaKageyu/minhook) with its include, src and LICENSE.txt files. It defaults to `../minhook`. The build links MinHook into the controller DLL. Players need no extra installation.
+
 ## All-in-one installation
 
 Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1, controller support and 13 character presets. No other mod downloads or terminal commands are needed.
@@ -37,6 +41,23 @@ F2 or View + D-pad Up toggles the menu. Choose 1 or Y for characters, 2 or X for
 
 Reapply after changing the module switches. This replaces the two module DLLs, loader, hook, font and pad plugin, keeping the first originals in `.lsw-unified`. Run `python3 unified.py --undo` before installing other versions. Settings and character files stay in place.
 
+## Character folders
+
+Restart the game after changing scripts. Hot reload can disable folder browsing and duplicate-safe saves.
+
+With CharacterCustomizer 1.0.1 and LSWSSPad enabled, place character files under
+`scripts/CharacterCustomizer/`. For example, `Luke.dat`, `Jedi/Luke.dat` and
+`TV/Season 2/Luke.dat` can coexist. Open a folder marked with a trailing slash
+using Select and return with Back. Both load menus scan each folder as you enter it.
+Keep the game's `CustomizerData.dat` directly under `scripts/`.
+
+In the creator, saves go into the loaded character's folder or the root for a
+fresh session. Existing files stay intact. Saving Luke again creates
+`Luke (2).dat`, then `Luke (3).dat`. Use a simple name without path separators.
+Keep paths within the game's narrow Windows path limit (259 bytes including
+the relative prefix and extension). Linked folders and files are skipped.
+The Wine harness checks navigation and file isolation. Live gameplay is unverified.
+
 ## Manual patcher requirements
 
 - The game on Steam, run with Proton.
@@ -67,7 +88,7 @@ To go back: `python3 patch.py "<game folder>" --undo`.
 |---|---|---|
 | Character loader | View + Y | F4 |
 | JetPack menu | View + X | F3 |
-| Enter the character creator | X, near the hologram | F |
+| Enter the character creator | B, near the hologram | F |
 | Move (hold to repeat) | D-pad up / down | Numpad 8 / 2 |
 | Select | A | Numpad 5 |
 | Back; leave the creator from its first page | B | Numpad 0 |
@@ -101,7 +122,7 @@ Plugin (`pad/`): controller input, button hints with the icons read at run time 
 
 ## Known problems
 
-- With the game paused, the hints can stay on screen and `X` / `F` can still enter the creator.
+- With the game paused, the hints can stay on screen and `B` / `F` can still enter the creator.
 - Entering and leaving the creator are hidden behind the game's own splash art, read from your `GAME.DAT` (the mod's
   character swap would be visible otherwise).
 - The Character Customization mod can crash on a loading screen (a stale player pointer in the Script Hook).
@@ -140,3 +161,17 @@ then rebuild the pad. With the game closed, use
 Run the normal installer to switch back. This mode supports file editing and
 an experimental base change. It does not apply custom parts or animations
 to the live player. The original version remains the default.
+
+## Character creator
+
+Press B near the Tipoca hologram to enter. Release before pressing B again to go back.
+The Characters title background follows the displayed folder name. Very long headings
+end in an ellipsis without changing the path.
+
+With the Clone Wars DLC installed, the patched 1.0.1 DLL and matching controller
+plugin add **Dark Side (Asajj Ventress - Two Red Sabers)** to Character Class.
+The existing Darth Maul class remains available. This uses the DLC character as
+a class and creates no preset file. Live selection and combat still need testing.
+
+Run `python3 test_creator.py /path/to/patched/CharacterCustomizer.dll /path/to/ScriptHookLSWSS.otf`
+to test the native class builder, folder navigation and input under Wine.

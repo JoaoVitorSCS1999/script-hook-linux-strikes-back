@@ -11,6 +11,7 @@ Includes Script Hook, Character Customization 1.0.1 and JetPack 1.2.1
 by their original authors, with Linux fixes and controller support.
 No separate mod installs or patch commands are required.
 
+Restart the game after changing scripts. Hot reload can disable folder browsing and duplicate-safe saves.
 Close the game. In Steam select Manage > Browse local files.
 Back up any matching files outside the game folder before installing.
 Extract the archive next to the game EXE. Merge scripts and keep existing
@@ -20,7 +21,11 @@ WINEDLLOVERRIDES="dinput8=n,b" %command%
 
 Start in windowed or borderless mode. After loading, use F2 or View + D-pad Up.
 Choose 1 or Y for characters, 2 or X for JetPack. B closes the menu.
-F4 and F3 also open the respective modules. Creator entry can crash.
+F4 and F3 also open the respective modules. At the hologram press B or F.
+Place character packs in scripts/CharacterCustomizer/. Keep existing .dat and
+.ini files on upgrade. Replace both CharacterCustomizer.dll and LSWSSPad.dll.
+The optional Ventress class requires the Clone Wars DLC. Entering the creator
+can crash. In-game selection and combat with Ventress remain unverified.
 To uninstall, close the game, remove the installed binaries and restore
 your backups and previous launch options. Keep your character files.
 """
@@ -45,6 +50,7 @@ def main():
             for name in sorted(names):
                 bundle.write(files[Path(name)], name)
             bundle.writestr('INSTALL.txt', instructions)
+            bundle.write(HERE / 'dist/MinHook-LICENSE.txt', 'MinHook-LICENSE.txt')
         with ZipFile(archive) as bundle:
             if bundle.testzip():
                 raise SystemExit('Invalid ZIP')

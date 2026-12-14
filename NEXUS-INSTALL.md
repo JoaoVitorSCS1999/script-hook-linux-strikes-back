@@ -1,3 +1,13 @@
+## New in v0.5.0
+
+- Browse nested character packs in **scripts/CharacterCustomizer/**. Folder titles resize to fit, and saving a duplicate name creates a numbered copy.
+- Press **B** near the hologram to enter the creator. Keyboard users can still press **F**.
+- **Dark Side (Asajj Ventress - Two Red Sabers)** adds a 21st class with the Clone Wars DLC. Darth Maul remains available. This is a class, not a preset. Live selection and combat are unverified.
+
+**Restart the game after changing scripts.** Hot reload can disable folder browsing and duplicate-safe saves.
+
+When upgrading, replace **both** CharacterCustomizer.dll and LSWSSPad.dll. Keep your existing .dat and .ini files. Undo the v0.3.0 patch-only installation first if applicable. The ZIP does not delete any of your old folders or presets.
+
 ## All-in-one installation
 
 Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1, controller support and 13 character presets. No other mod downloads or terminal commands are needed.
