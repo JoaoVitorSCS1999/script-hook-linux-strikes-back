@@ -10,7 +10,7 @@ When upgrading, replace **both** CharacterCustomizer.dll and LSWSSPad.dll. Keep 
 
 ## All-in-one installation
 
-Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1, controller support and 13 character presets. No other mod downloads or terminal commands are needed.
+Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1 and controller support. Character presets are excluded. Create `scripts/CharacterCustomizer/` for your own packs. No other mod downloads or terminal commands are needed.
 
 1. Close the game. In Steam select **Manage → Browse local files**. Back up existing mod files and the scripts folder outside the game directory.
 2. Extract the ZIP beside the game executable. Merge the scripts folder. Replace old mod DLLs, but keep your character saves, CustomizerData.dat and settings when upgrading.

@@ -24,7 +24,7 @@ def discover():
     return found.pop()
 
 
-def prepare(stage, sources, experimental=False):
+def prepare(stage, sources, experimental=False, *, include_presets=True):
     config = configparser.ConfigParser()
     with (HERE / 'unified.ini').open() as stream:
         config.read_file(stream)
@@ -43,7 +43,8 @@ def prepare(stage, sources, experimental=False):
             shutil.copy2(folder / (module + ext), scripts)
         if module == 'CharacterCustomizer':
             shutil.copy2(folder / 'CustomizerData.dat', scripts)
-            shutil.copytree(folder / module, scripts / module)
+            if include_presets:
+                shutil.copytree(folder / module, scripts / module)
     subprocess.run([sys.executable, HERE / 'patch.py', stage], check=True)
     if experimental and config.getboolean('Modules', 'CharacterCustomizer'):
         shutil.copy2(HERE.parent / 'CharacterCustomizer/win/CharacterCustomizer.dll', scripts)

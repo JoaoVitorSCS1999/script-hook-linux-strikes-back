@@ -9,7 +9,7 @@ Set `MINHOOK_DIR` to the source directory of [MinHook](https://github.com/TsudaK
 
 ## All-in-one installation
 
-Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1, controller support and 13 character presets. No other mod downloads or terminal commands are needed.
+Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1 and controller support. Character presets are excluded. Create `scripts/CharacterCustomizer/` for your own packs. No other mod downloads or terminal commands are needed.
 
 1. Close the game. In Steam select **Manage → Browse local files**. Back up existing mod files and the scripts folder outside the game directory.
 2. Extract the ZIP beside the game executable. Merge the scripts folder. Replace old mod DLLs, but keep your character saves, CustomizerData.dat and settings when upgrading.
@@ -139,7 +139,7 @@ Plugin (`pad/`): controller input, button hints with the icons read at run time 
 
 ```sh
 ./build.sh            # dist/plugins/  (needs x86_64-w64-mingw32-gcc)
-./build.sh release    # also the release zip
+./build.sh release    # all-in-one ZIP, requires the three extracted sibling mods
 ```
 
 `debuglog/` is a developer plugin (`dist/plugins/LSWSSDebugLog.dll`, not in the release). Copied into

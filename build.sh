@@ -16,14 +16,7 @@ hooks=("$mh"/src/{buffer,hook,trampoline,hde/hde64}.c)
 "$CC" "${FLAGS[@]}" -o dist/plugins/LSWSSPad.dll pad/pad.c pad/glyphs.c "${hooks[@]}" -ldxguid -lgdi32
 "$CC" "${FLAGS[@]}" -o dist/plugins/LSWSSDebugLog.dll debuglog/debuglog.c -lpsapi
 cp pad/LSWSSPad.ini dist/plugins/
-if [ "${1:-}" = release ]; then
-    name=script-hook-linux-strikes-back
-    rm -rf "dist/$name" "dist/$name.zip"
-    mkdir -p "dist/$name/plugins"
-    cp dist/MinHook-LICENSE.txt patch.py patch_hook.py patch_jetpack.py patch_customizer.py README.md "dist/$name/"
-    cp dist/plugins/LSWSSPad.dll dist/plugins/LSWSSPad.ini "dist/$name/plugins/"
-    (cd dist && zip -qr "$name.zip" "$name")
-    echo "dist/$name.zip"
-fi
-if [ "${1:-}" = drop ]; then python3 package_drop.py; fi
-if [ "${1:-}" = unified ]; then python3 package_unified.py; fi
+case "${1:-}" in
+    release|unified) python3 package_unified.py ;;
+    drop) python3 package_drop.py ;;
+esac
