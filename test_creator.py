@@ -24,6 +24,8 @@ for test in ('test_folders', 'test_creator'):
             data[0x1d770:0x1d776] = bytes.fromhex('b801000000c3')
             # Stop just after the native class menu loop, before gameplay begins.
             data[0x1a19f - 0xc00] = 0xcc
+            # Menu refresh calls the absent game renderer.
+            data[0xb880 - 0xc00] = 0xc3
             (root / 'ScriptHookLSWSS.otf').write_bytes(Path(sys.argv[2]).read_bytes())
         (root / 'CharacterCustomizer.dll').write_bytes(data)
         subprocess.run(['wine', exe], cwd=root, check=True, timeout=40)

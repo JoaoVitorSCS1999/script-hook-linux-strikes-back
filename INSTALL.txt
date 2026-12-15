@@ -25,3 +25,10 @@ loader. Remove scripts/LSWSSPad.dll and scripts/LSWSSPad.ini. For each
 .lsb-original backup, move the corresponding patched DLL aside and rename the
 backup to remove .lsb-original. Keep any newer versions you installed separately.
 Restore your previous Steam launch options and any saved settings.
+
+Independent saber colors
+In Character Class, choose a saber class and open Saber Color. Select Default,
+Blue, Green, Purple, Yellow, Red or White. Both blades use the selected color.
+Keep each .saber file beside its matching .dat when copying or updating saves.
+The optional Ventress class requires the Clone Wars DLC. Entering the creator
+can crash. Save your progress first.

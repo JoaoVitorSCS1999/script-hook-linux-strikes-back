@@ -12,6 +12,14 @@ static int capture(float x,float y,float w,float h,int r,int g,int b,int a,char 
     width=w;
     return 123;
 }
+static const char *expected;
+static int selections,chosen;
+static void capture_color(int color,int play,int blades) { assert(!play && blades==blade_count(expected)); chosen=color; }
+static void capture_class(void) {
+    CharacterClass *row=selected_class(*current(0));
+    assert(row && !strcmp(chars(&row->prefab),expected));
+    selections++;
+}
 static BYTE *stop;
 static LONG CALLBACK stop_after_classes(EXCEPTION_POINTERS *e) {
     if (e->ExceptionRecord->ExceptionCode==EXCEPTION_BREAKPOINT &&
@@ -20,6 +28,7 @@ static LONG CALLBACK stop_after_classes(EXCEPTION_POINTERS *e) {
     return EXCEPTION_CONTINUE_SEARCH;
 }
 int main(void) {
+    on_character_loaded=capture_color;
     BYTE *base=(BYTE *)LoadLibraryA(".\\CharacterCustomizer.dll");
     assert(base && stamp_of((HMODULE)base)==CUSTOM_STAMP);
     ClassList *list=(ClassList *)(base+0x36520);
@@ -52,6 +61,7 @@ int main(void) {
     assert(!station_press(XINPUT_GAMEPAD_X,1,0));
     assert(!station_press(XINPUT_GAMEPAD_B,0,0));
     assert(!station_press(XINPUT_GAMEPAD_B,1,1));
+    puts("checking input");
     press('F');
     Sleep(15);
     assert(key_for_custom('F') & 1);
@@ -65,6 +75,37 @@ int main(void) {
     assert(!strcmp(chars(&menu->rows[20].label),chars(&list->first[20].name)));
     assert(menu->rows[20].select==menu->rows[19].select);
     assert(*draw==menu_rect);
+    assert(menu->rows[20].select==choose_saber);
+    puts("checking classes");
+    native_class=capture_class;
+    *current(0)=menu;
+    int count=0;
+    for (int i=0;i<21;i++) {
+        menu->index=i;
+        expected=chars(&list->first[i].prefab);
+        int previous=selections;
+        menu->rows[i].select();
+        if ((i>=1 && i<=5) || i==14 || i>=16) {
+            count++;
+            CCMenu *page=*current(0);
+            assert(page!=menu && page->parent==menu && page->end==page->rows+7);
+            assert(!strcmp(chars(&page->rows[4].label),"Yellow"));
+            assert(previous==selections);
+            *current(0)=menu; // back
+            for (int c=6;c>=0;c--) {
+                menu->rows[i].select();
+                assert(page->index==0);
+                page->index=c;
+                page->rows[c].select();
+                assert(chosen==c && editor_color==c && *current(0)==menu);
+                previous++;
+                assert(chars(&list->first[i].prefab)==expected && selections==previous);
+            }
+        } else assert(selections==previous+1 && !chosen && !editor_color);
+    }
+    assert(count==11);
+    *current(0)=NULL;
+    puts("Saber color, default and class isolation passed");
     /* The real writer consumes an owning name and posts a subtitle. */
     *(void (**)(const char *,float))(base+0x363d0)=subtitle;
     assert(CreateDirectoryA("scripts",NULL));
@@ -72,6 +113,7 @@ int main(void) {
     assert(CreateDirectoryA(ROOT "Pack",NULL));
     strcpy(save_dir,"Pack/");
     for (int i=0;i<2;i++) {
+        editor_color=i?0:4;
         CCString src=view("Native writer test"), owned;
         ((void (*)(CCString *,CCString *))(base+0x2eb0))(&owned,&src);
         ((void (*)(CCString *))(base+0x165f0))(&owned);
@@ -79,6 +121,8 @@ int main(void) {
     }
     assert(GetFileAttributesA(ROOT "Pack/Native writer test.dat")!=INVALID_FILE_ATTRIBUTES);
     assert(GetFileAttributesA(ROOT "Pack/Native writer test (2).dat")!=INVALID_FILE_ATTRIBUTES);
+    assert(saved_color(ROOT "Pack/Native writer test.dat")==4);
+    assert(saved_color(ROOT "Pack/Native writer test (2).dat")==0);
     puts("Native writer and duplicate handling passed");
     Page page={0};
     roots[1]=&page;

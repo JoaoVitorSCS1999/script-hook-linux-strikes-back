@@ -31,3 +31,59 @@ static int add_ventress(BYTE *base) {
     menu->end++;
     return 1;
 }
+
+/* One reusable child page. Native Back follows parent without applying a class. */
+static Page saber_page;
+
+static CCRow saber_rows[ARRAYSIZE(saber_colors)];
+
+static void (*native_class)(void);
+
+static CharacterClass *selected_class(CCMenu *menu) {
+    ClassList *list=(ClassList *)(custom_base+0x36520);
+    if (menu!=(CCMenu *)(custom_base+0x366e0) || menu->index<0 ||
+        menu->index>=list->end-list->first) return NULL;
+    return list->first+menu->index;
+}
+
+static void apply_saber(void) {
+    CCMenu *page=&saber_page.menu;
+    if (*current(0)!=page || !selected_class(page->parent) || page->index<0 ||
+        (size_t)page->index>=ARRAYSIZE(saber_colors)) return;
+    int color=page->index;
+    int expected=blade_count(chars(&selected_class(page->parent)->prefab));
+    *current(0)=page->parent;
+    native_class();
+    editor_color=color;
+    if (on_character_loaded) on_character_loaded(color,0,expected);
+}
+static void choose_saber(void) {
+    CharacterClass *row=selected_class(*current(0));
+    if (!row) return;
+    if (!blade_count(chars(&row->prefab))) {
+        native_class();
+        editor_color=0;
+        if (on_character_loaded) on_character_loaded(0,0,0);
+        return;
+    }
+    for (size_t i=0;i<ARRAYSIZE(saber_colors);i++)
+        saber_rows[i]=(CCRow){view(saber_colors[i]),apply_saber};
+    saber_page.menu=(CCMenu){.title=view("Saber Color"),.rows=saber_rows,
+        .end=saber_rows+ARRAYSIZE(saber_rows),.limit=saber_rows+ARRAYSIZE(saber_rows),
+        .bottom=ARRAYSIZE(saber_rows)};
+    show(&saber_page,0);
+}
+
+static int install_sabers(void) {
+    CCMenu *menu=(CCMenu *)(custom_base+0x366e0);
+    ClassList *list=(ClassList *)(custom_base+0x36520);
+    if (*current(0) || *current(1) || !menu->rows || !list->first ||
+        (menu->end!=menu->rows+20 && menu->end!=menu->rows+21) ||
+        list->end-list->first!=menu->end-menu->rows) return 0;
+    native_class=(void (*)(void))(custom_base+0x1c990);
+    for (CCRow *r=menu->rows;r<menu->end;r++)
+        if (r->select!=native_class) return 0;
+    if (!on_character_loaded) return 0;
+    for (CCRow *r=menu->rows;r<menu->end;r++) r->select=choose_saber;
+    return 1;
+}

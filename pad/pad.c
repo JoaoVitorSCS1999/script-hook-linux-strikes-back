@@ -34,7 +34,10 @@
 #define JET_STAMP 0x62996574u
 #define CUSTOM_STAMP 0x629a93a9u
 #include "folders.h"
+static BYTE *module_at(const char *name, uint32_t stamp);
+static void say(const char *what, unsigned value);
 #include "creator.h"
+#include "saber_runtime.h"
 
 #define LATCH_MS 200   /* a press nobody reads in this time is dropped */
 #define REPEAT_AFTER 400
@@ -520,12 +523,11 @@ static void setup_creator(void) {
     }
     if (GetTickCount64()>=retry) {
         retry=GetTickCount64()+1000;
-        if (add_ventress(base)) {
-            say("Ventress class",1);
-            retry=UINT64_MAX;
-        }
+        if (add_ventress(base)) say("Ventress class",1);
+        if (base==custom_base && (on_character_loaded || bind_sabers()) && install_sabers()) retry=UINT64_MAX;
     }
     if (base!=custom_base) return;
+    if (*(volatile int *)(base+0x35f60)!=2) editor_color=0;
     if (!*current(0)) save_dir[0]=0;
     if (add_rect && *(add_rect_fn *)(base+0x363a8)==add_rect)
         InterlockedCompareExchangePointer((void *volatile *)(base+0x363a8),
@@ -612,6 +614,7 @@ static DWORD WINAPI poll(LPVOID unused) {
         HMODULE custom = GetModuleHandleA("CharacterCustomizer.dll"), jet = GetModuleHandleA("LSWSSJetPackMod.dll");
         /* Check new modules immediately. A same-address reload needs a periodic check. */
         ULONGLONG now = GetTickCount64();
+        poll_sabers(now);
         if (custom != last_custom || jet != last_jet || now >= recheck) {
             custom_visible = custom ? (int (*)(void))(void *)GetProcAddress(custom, "CCMenuVisible") : NULL;
             if (custom && redirect(custom, "USER32.dll", "GetAsyncKeyState", 0, key_for_custom))

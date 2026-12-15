@@ -33,6 +33,8 @@ static void expect(const char *path, const char *contents) {
     fclose(in);
 }
 static int mode;
+static int loaded=-1;
+static void capture(int color,int play,int blades) { assert(mode==play && blades==mode); loaded=color; }
 static void load_stub(void) {
     CCMenu *native=(CCMenu *)(custom_base+(mode ? 0x35200 : 0x350b0));
     char *stem=chars(&native->rows[native->index].label);
@@ -41,6 +43,7 @@ static void load_stub(void) {
 int main(void) {
     assert(CreateDirectoryA("scripts",NULL));
     BYTE *base=(BYTE *)LoadLibraryExA("CharacterCustomizer.dll",NULL,DONT_RESOLVE_DLL_REFERENCES);
+    on_character_loaded=capture;
     assert(base && install_folders(base));
     assert(!install_folders(base));
     DWORD old;
@@ -80,7 +83,18 @@ int main(void) {
         pick(mode,"A/");
         assert((*current(mode))->parent==root);
         pick(mode,"Long nested folder/");
+        if (mode) {
+            FILE *f=fopen(ROOT "A/Long nested folder/Luke.dat","wb");
+            assert(f);
+            fputs("\"Chars/Minifig/MaceWindu/MaceWindu.prefab_baked\", ",f);
+            fclose(f);
+            f=fopen(ROOT "A/Long nested folder/Luke.saber","wb");
+            assert(f);
+            fputs("Yellow",f);
+            fclose(f);
+        }
         pick(mode,"Luke");
+        assert(loaded==(mode?4:0));
         *current(mode)=(*current(mode))->parent;
         pick(mode,"Long nested folder/");
         discard(roots[mode]);
@@ -90,7 +104,7 @@ int main(void) {
     assert(!save_copy("../escape",write_file));
     expect(ROOT "Luke.dat","Luke");
     expect(ROOT "A/Luke.dat","A/Luke");
-    expect(ROOT "A/Long nested folder/Luke.dat","A/Long nested folder/Luke");
+    expect(ROOT "A/Long nested folder/Luke.dat","\"Chars/Minifig/MaceWindu/MaceWindu.prefab_baked\", ");
     expect(ROOT "A/Long nested folder/Luke (2).dat","A/Long nested folder/~cc-");
     expect(ROOT "A/Long nested folder/Luke (3).dat","A/Long nested folder/~cc-");
     puts("Folder navigation, load dispatch and save isolation passed");

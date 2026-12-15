@@ -7,6 +7,14 @@ controller support with the game's own button icons.
 
 Set `MINHOOK_DIR` to the source directory of [MinHook](https://github.com/TsudaKageyu/minhook) with its include, src and LICENSE.txt files. It defaults to `../minhook`. The build links MinHook into the controller DLL. Players need no extra installation.
 
+## Independent lightsaber colors in v0.6.0
+
+In the character creator, select **Character Class → a saber class → Saber Color**. Choose Default, Blue, Green, Purple, Yellow, Red or White. The original class determines abilities and fighting style. The selected color applies to both blades on dual-saber characters.
+
+For example, select Ventress and choose Yellow. Her class label still describes the default red blades. Save normally and keep the matching `.saber` file beside the `.dat` when moving or sharing a character. Existing saves without a color file retain their original appearance.
+
+[Download the all-in-one ZIP](https://github.com/JoaoVitorSCS1999/script-hook-linux-strikes-back/releases/latest/download/linux-strikes-back-all-in-one.zip) · [Compatibility and test notes](SABERS.md)
+
 ## All-in-one installation
 
 Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Character Customization 1.0.1, JetPack 1.2.1 and controller support. Character presets are excluded. Create `scripts/CharacterCustomizer/` for your own packs. No other mod downloads or terminal commands are needed.
@@ -171,7 +179,7 @@ end in an ellipsis without changing the path.
 With the Clone Wars DLC installed, the patched 1.0.1 DLL and matching controller
 plugin add **Dark Side (Asajj Ventress - Two Red Sabers)** to Character Class.
 The existing Darth Maul class remains available. This uses the DLC character as
-a class and creates no preset file. Live selection and combat still need testing.
+a class and creates no preset file. Ventress with yellow blades was confirmed in game. Other blade layouts have not all been tested in gameplay.
 
 Run `python3 test_creator.py /path/to/patched/CharacterCustomizer.dll /path/to/ScriptHookLSWSS.otf`
 to test the native class builder, folder navigation and input under Wine.

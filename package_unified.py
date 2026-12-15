@@ -24,8 +24,11 @@ Choose 1 or Y for characters, 2 or X for JetPack. B closes the menu.
 F4 and F3 also open the respective modules. At the hologram press B or F.
 Create scripts/CharacterCustomizer/ for your own character packs. Keep existing .dat and
 .ini files on upgrade. Replace both CharacterCustomizer.dll and LSWSSPad.dll.
+In Character Class, choose a saber class and open Saber Color. Select Default,
+Blue, Green, Purple, Yellow, Red or White. Both blades use the selected color.
+Keep each .saber file beside its matching .dat when copying or updating saves.
 The optional Ventress class requires the Clone Wars DLC. Entering the creator
-can crash. In-game selection and combat with Ventress remain unverified.
+can crash. Save your progress first.
 To uninstall, close the game, remove the installed binaries and restore
 your backups and previous launch options. Keep your character files.
 """

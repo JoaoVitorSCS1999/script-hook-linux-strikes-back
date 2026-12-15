@@ -1,4 +1,5 @@
 #include <MinHook.h>
+#include "saber_save.h"
 /* CharacterCustomizer 1.0.1 x64. The native renderer reads these rows, and
  * its Back handler follows parent. Only the pad owns the folder pages. */
 #define ROOT "scripts/CharacterCustomizer/"
@@ -200,6 +201,11 @@ static void choose(int play) {
     ((void (*)(void))(custom_base+(play ? 0x195c0 : 0x18ae0)))();
     native->rows=old;
     native->index=index;
+    int color=saved_color(path);
+    int expected=color?saved_blades(path):0;
+    if (!expected) color=0;
+    if (!play) editor_color=color;
+    if (on_character_loaded) on_character_loaded(color,play,expected);
 }
 static void choose_creator(void) { choose(0); }
 static void choose_play(void) { choose(1); }
@@ -223,7 +229,7 @@ static int save_copy(const char *name, void (*writer)(const char *)) {
         for (unsigned i=1;; ++i) {
             int len=snprintf(dest,sizeof dest,i==1 ? "%s%s.dat" : "%s%s (%u).dat",dir,name,i);
             if (len<0 || len>=MAX_PATH) break;
-            if (MoveFileA(temp,dest)) return 1;
+            if (publish_character(temp,dest)) return 1;
             DWORD err=GetLastError();
             if (err!=ERROR_ALREADY_EXISTS && err!=ERROR_FILE_EXISTS) break;
         }
