@@ -1,7 +1,10 @@
 // Keep the native .dat byte-for-byte compatible. The sibling is optional.
 static char *saber_colors[]={"Default","Blue","Green","Purple","Yellow","Red","White"};
-static int editor_color;
-static void (*on_character_loaded)(int color,int play,int expected);
+typedef struct { int left,right; } SaberColors;
+static SaberColors editor_color;
+static int colored(SaberColors c) { return c.left || c.right; }
+static SaberColors shared_color(int c) { return (SaberColors){c,c}; }
+static void (*on_character_loaded)(SaberColors color,int play,int expected);
 
 static int color_path(char *out,const char *dat) {
     size_t n=strlen(dat);
@@ -10,23 +13,32 @@ static int color_path(char *out,const char *dat) {
     strcpy(out+n-4,".saber");
     return 1;
 }
-static int saved_color(const char *dat) {
-    char path[MAX_PATH],buf[16];
-    if (!color_path(path,dat)) return 0;
-    DWORD attr=GetFileAttributesA(path);
-    if (attr==INVALID_FILE_ATTRIBUTES || attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) return 0;
-    FILE *f=fopen(path,"rb");
-    if (!f) return 0;
-    size_t n=fread(buf,1,sizeof buf,f);
-    fclose(f);
-    for (size_t i=1;i<ARRAYSIZE(saber_colors);i++)
+static int parse_color(const char *buf,size_t n) {
+    for (size_t i=0;i<ARRAYSIZE(saber_colors);i++)
         if (n==strlen(saber_colors[i]) && !memcmp(buf,saber_colors[i],n)) return (int)i;
-    return 0;
+    return -1;
+}
+static SaberColors saved_color(const char *dat) {
+    char path[MAX_PATH],buf[16];
+    if (!color_path(path,dat)) return shared_color(0);
+    DWORD attr=GetFileAttributesA(path);
+    if (attr==INVALID_FILE_ATTRIBUTES || attr&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT)) return shared_color(0);
+    FILE *f=fopen(path,"rb");
+    if (!f) return shared_color(0);
+    size_t n=fread(buf,1,sizeof buf,f);
+    int valid=feof(f) && !ferror(f);
+    fclose(f);
+    if (!valid) return shared_color(0);
+    const char *sep=memchr(buf,',',n);
+    int left=parse_color(buf,sep?(size_t)(sep-buf):n);
+    int right=sep?parse_color(sep+1,n-(sep+1-buf)):left;
+    if (left<0 || right<0) return shared_color(0);
+    return (SaberColors){left,right};
 }
 static int publish_character(const char *temp,const char *dest) {
     char path[MAX_PATH];
     if (!color_path(path,dest)) {
-        if (!editor_color) return MoveFileA(temp,dest);
+        if (!colored(editor_color)) return MoveFileA(temp,dest);
         SetLastError(ERROR_FILENAME_EXCED_RANGE);
         return 0;
     }
@@ -34,11 +46,15 @@ static int publish_character(const char *temp,const char *dest) {
         SetLastError(ERROR_FILE_EXISTS);
         return 0;
     }
-    if (!editor_color) return MoveFileA(temp,dest);
+    if (!colored(editor_color)) return MoveFileA(temp,dest);
     HANDLE file=CreateFileA(path,GENERIC_WRITE,0,NULL,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,NULL);
     if (file==INVALID_HANDLE_VALUE) return 0;
-    DWORD n=0,len=(DWORD)strlen(saber_colors[editor_color]);
-    int ok=WriteFile(file,saber_colors[editor_color],len,&n,NULL) && n==len;
+    const char *left=saber_colors[editor_color.left],*right=saber_colors[editor_color.right];
+    char buf[16];
+    int split=editor_color.left!=editor_color.right;
+    int len=snprintf(buf,sizeof buf,"%s%s%s",left,split?",":"",split?right:"");
+    DWORD n=0;
+    int ok=len>0 && (size_t)len<sizeof buf && WriteFile(file,buf,len,&n,NULL) && n==(DWORD)len;
     if (!CloseHandle(file)) ok=0;
     if (ok && MoveFileA(temp,dest)) return 1;
     DWORD error=ok?GetLastError():ERROR_WRITE_FAULT;
@@ -47,7 +63,7 @@ static int publish_character(const char *temp,const char *dest) {
     return 0;
 }
 
-static int blade_count(const char *path) {
+static int class_blades(const char *path,int split) {
     static const char *const files[]={"asajjventress","ashokatano","darthmaul",
         "quigonjinn","obiwan_padawan","macewindu","rey_ep9_orangesaber","darthvader_20th",
         "dooku","kyloren","moffgideon"};
@@ -56,13 +72,15 @@ static int blade_count(const char *path) {
     file++;
     for (size_t i=0;i<ARRAYSIZE(files);i++) {
         size_t n=strlen(files[i]);
-        if (!_strnicmp(file,files[i],n) && !_stricmp(file+n,".prefab_baked")) return i<3?2:1;
+        if (!_strnicmp(file,files[i],n) && !_stricmp(file+n,".prefab_baked")) return split && i>=2?0:(i<3?2:1);
     }
     return 0;
 }
 
+static int blade_count(const char *path) { return class_blades(path,0); }
+
 // The first quoted field of a native character record is its base prefab.
-static int saved_blades(const char *dat) {
+static int saved_blades(const char *dat,int split) {
     FILE *f=fopen(dat,"rb");
     if (!f) return 0;
     char field[MAX_PATH];
@@ -72,5 +90,5 @@ static int saved_blades(const char *dat) {
     char *end=memchr(field+1,'"',n-1);
     if (!end) return 0;
     *end=0;
-    return blade_count(field+1);
+    return class_blades(field+1,split);
 }

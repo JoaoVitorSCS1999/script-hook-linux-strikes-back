@@ -56,20 +56,46 @@ int main(int argc,char **argv) {
         }
     }
     for (int i=1;i<=6;i++) {
-        character_loaded(i,i%2,2);
+        character_loaded(shared_color(i),i%2,2);
         assert(request.expected==2);
         poll_sabers(GetTickCount64());
-        assert(!request.color && notifications==i*4);
+        assert(!request.expected && notifications==i*4);
         for (int j=0;j<2;j++) {
             assert(matches(CORE,(Addr)params[j],palette[i]+CORE));
             assert(matches(GLOW,(Addr)(params[j]+24),palette[i]+GLOW));
         }
     }
-    character_loaded(0,0,2);
+    character_loaded(shared_color(0),0,2);
     poll_sabers(GetTickCount64());
-    character_loaded(4,1,2);
+    character_loaded(shared_color(4),1,2);
     live=0;
     poll_sabers(GetTickCount64());
-    assert(!request.color && notifications==24);
+    assert(!request.expected && notifications==24);
+    Addr hand[2][32]={{0}};
+    root[17]=(Addr)hand[0];
+    hand[0][6]=(Addr)hand[1];
+    fx[0][6]=0;
+    for (int i=0;i<2;i++) {
+        hand[i][0]=root[0];
+        hand[i][17]=(Addr)fx[i];
+    }
+    live=(Addr)root;
+    hand[0][12]=(Addr)"AsajjjVentress_DualLightsaber_Right";
+    hand[1][12]=(Addr)"AsajjjVentress_DualLightsaber_Left";
+    character_loaded((SaberColors){4,3},0,2);
+    poll_sabers(GetTickCount64());
+    assert(!request.expected && matches(CORE,(Addr)params[0],palette[3]));
+    assert(matches(GLOW,(Addr)(params[1]+24),palette[4]+GLOW));
+    hand[0][12]=(Addr)"DualLightsaber_AhsokaTano_L";
+    hand[1][12]=(Addr)"DualLightsaber_AhsokaTano_R";
+    character_loaded((SaberColors){1,2},1,2);
+    poll_sabers(GetTickCount64());
+    assert(!request.expected && matches(CORE,(Addr)params[0],palette[1]));
+    assert(matches(GLOW,(Addr)(params[1]+24),palette[2]+GLOW));
+    character_loaded((SaberColors){0,4},1,2);
+    poll_sabers(GetTickCount64());
+    assert(!request.expected && matches(CORE,(Addr)params[0],palette[1]));
+    assert(matches(CORE,(Addr)params[1],palette[4]));
+    puts("Ventress and Ahsoka opposite order and one default hand passed");
     puts("Dual native setters, six colors, default and stale player cancellation passed");
 }

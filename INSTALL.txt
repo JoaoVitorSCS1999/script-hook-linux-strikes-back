@@ -28,7 +28,8 @@ Restore your previous Steam launch options and any saved settings.
 
 Independent saber colors
 In Character Class, choose a saber class and open Saber Color. Select Default,
-Blue, Green, Purple, Yellow, Red or White. Both blades use the selected color.
+Blue, Green, Purple, Yellow, Red or White. Ahsoka and Ventress have separate
+left and right color menus. Maul uses one color for both ends.
 Keep each .saber file beside its matching .dat when copying or updating saves.
 The optional Ventress class requires the Clone Wars DLC. Entering the creator
 can crash. Save your progress first.

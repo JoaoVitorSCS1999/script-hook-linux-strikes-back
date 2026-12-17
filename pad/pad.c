@@ -28,20 +28,26 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "glyphs.h"
 
 #define HOOK_STAMP 0x64dab915u
 #define JET_STAMP 0x62996574u
 #define CUSTOM_STAMP 0x629a93a9u
+static void say(const char *what, unsigned value);
+#define VOICE_LOG(what,value) say(what,value)
 #include "folders.h"
 static BYTE *module_at(const char *name, uint32_t stamp);
 static void say(const char *what, unsigned value);
 #include "creator.h"
 #include "saber_runtime.h"
+#include "class_names.h"
 
 #define LATCH_MS 200   /* a press nobody reads in this time is dropped */
 #define REPEAT_AFTER 400
 #define REPEAT_EVERY 130
+#define KB_REPEAT_AFTER 250 /* the keyboard repeats faster than the pad */
+#define KB_REPEAT_EVERY 50
 
 enum { MOD_CUSTOM, MOD_JET, MODS };
 
@@ -101,6 +107,12 @@ static DWORD WINAPI state_for_game(DWORD user, XINPUT_STATE *state) {
     DWORD r = real_get_state(user, state);
     if (r != ERROR_SUCCESS || user > 3)
         return r;
+    static ULONGLONG logged;
+    if (block_game && (state->Gamepad.wButtons || abs(state->Gamepad.sThumbLX) > 12000 || abs(state->Gamepad.sThumbLY) > 12000) &&
+        GetTickCount64() - logged > 1000) {
+        logged = GetTickCount64();
+        say("game polled pad while blocked, buttons", state->Gamepad.wButtons);
+    }
     if (block_game) {
         memset(&state->Gamepad, 0, sizeof state->Gamepad);
     } else {
@@ -328,6 +340,39 @@ enum { HINT_NONE, HINT_PAD_MENU, HINT_PAD_ROOT, HINT_KEY_MENU, HINT_KEY_ROOT, HI
 #define PAST_MAP 300 /* the same, to the right of the minimap (the creator hides it) */
 #define RIGHT 1864   /* "select" side ends here */
 
+/* The customizer's panels have no title of their own: say which character and which saber are being
+ * colored, in two short lines above the panel (the hook's text calls take 15 characters at most). */
+static int title_ids[8], title_count;
+static char title_shown[48];
+static void title_line(const char *what,int y,float scale,int r,int g,int b) {
+    struct text t={0};
+    size_t n=strlen(what)>15?15:strlen(what);
+    memcpy(t.chars,what,n);
+    t.size=n;
+    t.capacity=15;
+    if (title_count<8 && add_text)
+        title_ids[title_count++]=add_text(&t,0.275f,y/1080.0f,scale,0,2,r,g,b,255,0);
+}
+static void update_title(int hide) {
+    const char *second=NULL;
+    CCMenu *page=custom_base && !hide ? *current(0) : NULL;
+    if (page && saber_title_name[0]) {
+        if (page==&saber_page.menu) second="SABER COLOR 1";
+        else if (page==&right_page.menu) second="SABER COLOR 2";
+    }
+    char key[48]={0};
+    if (second) snprintf(key,sizeof key,"%s|%s",saber_title_name,second);
+    if (!strcmp(key,title_shown) || !remove_text) return;
+    while (title_count) remove_text(title_ids[--title_count]);
+    snprintf(title_shown,sizeof title_shown,"%s",key);
+    if (!second) return;
+    title_line(saber_title_name,214,1.5f,0,10,30); /* shadow, readable over any scene */
+    title_line(saber_title_name,212,1.5f,255,255,255);
+    title_line(second,254,1.2f,0,10,30);
+    title_line(second,252,1.2f,158,228,254);
+    say("title shown",(unsigned)strlen(saber_title_name));
+}
+
 static void show_hint(int which) {
     static int shown = HINT_NONE;
     int left = creator_menu() ? LEFT : PAST_MAP;
@@ -373,14 +418,14 @@ static void show_hint(int which) {
         break;
     case HINT_KEY_MENU:
     case HINT_KEY_ROOT:
-        x += key(LETTER_NUM0, "NUM 0", x, ROW) + 10;
+        x += cap("A", x, ROW, 0) + 10;
         label(which == HINT_KEY_ROOT ? "EXIT" : "BACK", x, text_y);
         x += 110;
-        x += key(LETTER_NUM8, "NUM 8", x, ROW) + 10;
-        x += key(LETTER_NUM2, "NUM 2", x, ROW) + 10;
+        x += cap("W", x, ROW, 0) + 10;
+        x += cap("S", x, ROW, 0) + 10;
         label("MOVE", x, text_y);
         label("SELECT", RIGHT - 80 - 108, text_y);
-        key(LETTER_NUM5, "NUM 5", RIGHT - 80, ROW);
+        cap("D", RIGHT - 80, ROW, 0);
         break;
     case HINT_PAD_NAME:
         x += cap("B", x, ROW, 1) + 10;
@@ -441,8 +486,22 @@ static int fading(void) {
  * keeps. Putting a counter in that pointer tells whether the world is running, without patching code. */
 __attribute__((used)) volatile uint64_t world_ticks;
 __attribute__((used)) void *world_next;
+static void view_update(void);
+/* Called on the game's thread at every world tick, with the hooked routine's own registers saved. */
+__attribute__((used)) void view_tick(void) { view_update(); }
 __attribute__((naked)) static void world_tick(void) {
-    __asm__("lock incq world_ticks(%rip)\n\tjmpq *world_next(%rip)");
+    __asm__(
+        "lock incq world_ticks(%rip)\n\t"
+        "push %rax\n\tpush %rcx\n\tpush %rdx\n\tpush %r8\n\tpush %r9\n\tpush %r10\n\tpush %r11\n\t"
+        "sub $128, %rsp\n\t"
+        "movdqu %xmm0, 32(%rsp)\n\tmovdqu %xmm1, 48(%rsp)\n\tmovdqu %xmm2, 64(%rsp)\n\t"
+        "movdqu %xmm3, 80(%rsp)\n\tmovdqu %xmm4, 96(%rsp)\n\tmovdqu %xmm5, 112(%rsp)\n\t"
+        "call view_tick\n\t"
+        "movdqu 32(%rsp), %xmm0\n\tmovdqu 48(%rsp), %xmm1\n\tmovdqu 64(%rsp), %xmm2\n\t"
+        "movdqu 80(%rsp), %xmm3\n\tmovdqu 96(%rsp), %xmm4\n\tmovdqu 112(%rsp), %xmm5\n\t"
+        "add $128, %rsp\n\t"
+        "pop %r11\n\tpop %r10\n\tpop %r9\n\tpop %r8\n\tpop %rdx\n\tpop %rcx\n\tpop %rax\n\t"
+        "jmpq *world_next(%rip)");
 }
 static int world_paused(void) {
     static uint64_t seen;
@@ -524,14 +583,23 @@ static void setup_creator(void) {
     if (GetTickCount64()>=retry) {
         retry=GetTickCount64()+1000;
         if (add_ventress(base)) say("Ventress class",1);
+        if (!*current(0) && !*current(1)) {
+            int renamed=rename_classes(base);
+            if (renamed) say("classes renamed",(unsigned)renamed);
+        }
         if (base==custom_base && (on_character_loaded || bind_sabers()) && install_sabers()) retry=UINT64_MAX;
     }
     if (base!=custom_base) return;
-    if (*(volatile int *)(base+0x35f60)!=2) editor_color=0;
+#ifndef NO_VOICE_ROW
+    if (add_voice_row(*current(0))) say("Voice menu",1);
+#endif
+    if (*(volatile int *)(base+0x35f60)!=2) editor_color=shared_color(0);
+    if (*(volatile int *)(base+0x35f60)!=2) editor_voice=(Voice){0,0};
     if (!*current(0)) save_dir[0]=0;
     if (add_rect && *(add_rect_fn *)(base+0x363a8)==add_rect)
         InterlockedCompareExchangePointer((void *volatile *)(base+0x363a8),
                                           (void *)menu_rect,(void *)add_rect);
+
 }
 
 static void type_save_name(void) {
@@ -547,7 +615,7 @@ static void type_save_name(void) {
 
 struct binding { WORD button; int vk; int repeats; };
 
-static volatile LONG hub, hub_key;
+static volatile LONG hub, hub_key, wheel_notches, mouse_dx;
 
 /* Any key or mouse use. Low-level hooks only watch: unlike GetAsyncKeyState they take nothing from the mods. */
 static LRESULT CALLBACK on_keyboard(int code, WPARAM wp, LPARAM lp) {
@@ -567,7 +635,11 @@ static LRESULT CALLBACK on_mouse(int code, WPARAM wp, LPARAM lp) {
         POINT at = ((MSLLHOOKSTRUCT *)lp)->pt;
         if (wp != WM_MOUSEMOVE || abs(at.x - last.x) + abs(at.y - last.y) > 8) /* not sensor noise */
             keyboard_last = 1;
+        if (wp == WM_MOUSEMOVE && abs(at.x - last.x) < 300)
+            InterlockedExchangeAdd(&mouse_dx, at.x - last.x);
         last = at;
+        if (wp == WM_MOUSEWHEEL)
+            InterlockedExchangeAdd(&wheel_notches, (SHORT)HIWORD(((MSLLHOOKSTRUCT *)lp)->mouseData) / 120);
     }
     return CallNextHookEx(NULL, code, wp, lp);
 }
@@ -591,6 +663,96 @@ static int pad_in_use(const XINPUT_GAMEPAD *g) {
 static int station_press(WORD pressed,int at_station,int wait_release) {
     return at_station && !wait_release && (pressed & XINPUT_GAMEPAD_B);
 }
+
+/* Character turn and camera zoom while the customizer is open.
+ * Turn: right stick left/right, Q/E. Zoom: right stick up/down, mouse wheel, - and +.
+ * The turn goes through the game's own SetRotation (transform+0x70 degrees); the zoom slides the camera
+ * entity along the line to the player. */
+#define VIEW_TURN_DPS 140.0f
+#define VIEW_ZOOM_PER_S 0.9f
+#define VIEW_MOUSE_MDEG 250 /* millidegrees per pixel while a mouse button is held */
+#define VIEW_ZOOM_MIN 0.35f
+#define VIEW_ZOOM_MAX 3.0f
+typedef void (*set_vec_fn)(void *, float *);
+static float view_zoom = 1.0f, view_written[3];
+static int view_has_written;
+static void *camera_transform(BYTE *h) {
+    void *(*camera)(void) = (void *(*)(void))GetProcAddress((HMODULE)h, "GetPlayerCamera");
+    BYTE *c = camera ? (BYTE *)camera() : NULL;
+    if (!c || IsBadReadPtr(c + 0x88, 8)) return NULL;
+    BYTE *t = *(BYTE **)(c + 0x88);
+    return t && !IsBadReadPtr(t, 0xb0) ? t : NULL;
+}
+static volatile float view_in_turn, view_in_zoom;
+static volatile LONG view_in_active, view_in_delta; /* delta: millidegrees dragged with the mouse */
+/* Runs on the game's own world tick (or, if that is not running, from the plugin thread). */
+static void view_update(void) {
+    static LARGE_INTEGER at, freq;
+    LARGE_INTEGER tick;
+    if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
+    QueryPerformanceCounter(&tick);
+    float dt = at.QuadPart ? (float)(tick.QuadPart - at.QuadPart) / (float)freq.QuadPart : 0.0f;
+    at = tick;
+    if (dt > 0.1f) dt = 0.1f;
+    float turn = view_in_turn, zoom_step = view_in_zoom;
+    int active = view_in_active;
+    if (!active && !view_has_written) return;
+    BYTE *h = module_at("ScriptHookLSWSS.dll", HOOK_STAMP);
+    void *(*player)(void) = h ? (void *(*)(void))GetProcAddress((HMODULE)h, "GetPlayerEntity") : NULL;
+    BYTE *p = player ? (BYTE *)player() : NULL;
+    if (!p || IsBadReadPtr(p + 0x88, 8)) return;
+    BYTE *pt = *(BYTE **)(p + 0x88);
+    if (!pt || IsBadReadPtr(pt, 0xb0)) return;
+    /* The creator swaps the player entity on the way in: wait until it has stayed put. */
+    static BYTE *last_player;
+    static ULONGLONG player_since;
+    ULONGLONG clock = GetTickCount64();
+    if (p != last_player) { last_player = p; player_since = clock; view_has_written = 0; }
+    if (clock - player_since < 800) return;
+    set_vec_fn set_rotation = (set_vec_fn)(void *)*(void **)(h + 0x5cff8);
+    set_vec_fn set_position = (set_vec_fn)(void *)*(void **)(h + 0x5d000);
+    /* Mouse movement arrives in bursts; spread what is pending over the next frames. */
+    static float pending;
+    pending += (float)InterlockedExchange(&view_in_delta, 0) / 1000.0f;
+    if (!active) pending = 0.0f;
+    float drag = pending * (1.0f - expf(-22.0f * dt));
+    if (fabsf(pending) < 0.02f) drag = pending;
+    pending -= drag;
+    if (active && (turn != 0.0f || drag != 0.0f) && set_rotation) {
+        float *q = (float *)(pt + 0x90);
+        float yaw = 2.0f * atan2f(q[1], q[3]) * 57.29578f + turn * VIEW_TURN_DPS * dt + drag;
+        float e[4] = {0.0f, yaw, 0.0f, 0.0f};
+        set_rotation(pt, e);
+    }
+    BYTE *ct = (BYTE *)camera_transform(h);
+    if (!ct || !set_position) return;
+    float *cam = (float *)(ct + 0xa0), *pos = (float *)(pt + 0xa0);
+    static float target = 1.0f;
+    if (active) {
+        target -= zoom_step * VIEW_ZOOM_PER_S * dt * target;
+        if (target < VIEW_ZOOM_MIN) target = VIEW_ZOOM_MIN;
+        if (target > VIEW_ZOOM_MAX) target = VIEW_ZOOM_MAX;
+    } else
+        target = 1.0f;
+    float next = view_zoom + (target - view_zoom) * (1.0f - expf(-14.0f * dt)); /* ease toward the target */
+    if (fabsf(next - target) < 0.0005f) next = target;
+    if (next < VIEW_ZOOM_MIN) next = VIEW_ZOOM_MIN;
+    if (next > VIEW_ZOOM_MAX) next = VIEW_ZOOM_MAX;
+    if (!active && !view_has_written) { view_zoom = 1.0f; return; }
+    /* If the camera still holds what we wrote, the game did not move it: only rescale. */
+    int held = view_has_written && fabsf(cam[0] - view_written[0]) < 1e-4f && fabsf(cam[1] - view_written[1]) < 1e-4f &&
+               fabsf(cam[2] - view_written[2]) < 1e-4f;
+    float ratio = held ? next / view_zoom : next;
+    if (!held && view_has_written == 2) say("camera moved by the game", 0);
+    if (held && ratio == 1.0f) { view_zoom = next; return; }
+    float out[4] = {pos[0] + (cam[0] - pos[0]) * ratio, pos[1] + (cam[1] - pos[1]) * ratio,
+                    pos[2] + (cam[2] - pos[2]) * ratio, 0.0f};
+    set_position(ct, out);
+    memcpy(view_written, out, sizeof view_written);
+    view_has_written = next == 1.0f && !active ? 0 : 2;
+    view_zoom = next;
+}
+
 static DWORD WINAPI poll(LPVOID unused) {
     ULONGLONG station_until=0;
     const char *cc = ".\\scripts\\CharacterCustomizer.ini", *jp = ".\\scripts\\LSWSSJetPackMod.ini";
@@ -628,15 +790,28 @@ static DWORD WINAPI poll(LPVOID unused) {
 
         XINPUT_STATE s;
         WORD buttons = 0;
+        float stick_x = 0.0f, stick_y = 0.0f;
         for (DWORD user = 0; user < 4; user++)
             if (real_get_state(user, &s) == ERROR_SUCCESS) {
                 buttons |= s.Gamepad.wButtons;
+                if (abs(s.Gamepad.sThumbRX) > 9000) stick_x = s.Gamepad.sThumbRX / 32768.0f;
+                if (abs(s.Gamepad.sThumbRY) > 9000) stick_y = s.Gamepad.sThumbRY / 32768.0f;
                 if (pad_in_use(&s.Gamepad) && game_focused())
                     keyboard_last = 0;
             }
         int focused = game_focused();
         if (!focused)
             buttons = 0;
+        /* The keyboard moves through the menu like the pad: W/S (or the arrows) move, D, Enter or Space
+         * select, A or Backspace go back. The numpad keys keep working through the customizer itself. */
+        WORD pad_buttons = buttons;
+        if (focused && menu_open() && !typing_name()) {
+            if ((GetAsyncKeyState('W') | GetAsyncKeyState(VK_UP)) & 0x8000) buttons |= XINPUT_GAMEPAD_DPAD_UP;
+            if ((GetAsyncKeyState('S') | GetAsyncKeyState(VK_DOWN)) & 0x8000) buttons |= XINPUT_GAMEPAD_DPAD_DOWN;
+            if ((GetAsyncKeyState('D') | GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_SPACE)) & 0x8000)
+                buttons |= XINPUT_GAMEPAD_A;
+            if ((GetAsyncKeyState('A') | GetAsyncKeyState(VK_BACK)) & 0x8000) buttons |= XINPUT_GAMEPAD_B;
+        }
         WORD pressed = buttons & (WORD)~before;
         int open = menu_open(), typing = typing_name();
         if (pressed) {
@@ -690,7 +865,11 @@ static DWORD WINAPI poll(LPVOID unused) {
                     want[menu[i].vk & 255] = 1;
                     if (pressed & menu[i].button)
                         since[i] = repeated[i] = now;
-                    else if (menu[i].repeats && now - since[i] > REPEAT_AFTER && now - repeated[i] > REPEAT_EVERY) {
+                    else if (menu[i].repeats && !(pad_buttons & menu[i].button) &&
+                             now - since[i] > KB_REPEAT_AFTER && now - repeated[i] > KB_REPEAT_EVERY) {
+                        repeated[i] = now;
+                        press(menu[i].vk);
+                    } else if (menu[i].repeats && now - since[i] > REPEAT_AFTER && now - repeated[i] > REPEAT_EVERY) {
                         repeated[i] = now;
                         press(menu[i].vk);
                     }
@@ -714,7 +893,37 @@ static DWORD WINAPI poll(LPVOID unused) {
             wait_release = 1;
         if (!buttons)
             wait_release = 0;
-        block_game = hub || open || typing || wait_release;
+        /* Entering the creator loads for several seconds before its menu exists; the character must not
+         * react to the pad meanwhile. Held from the "enter" request until the menu shows (15 s at most). */
+        static ULONGLONG last_open;
+        if (open)
+            last_open = now;
+        ULONGLONG asked_enter = enter_asked;
+        int entering = asked_enter && asked_enter > last_open && now - asked_enter < 15000;
+        block_game = hub || open || typing || wait_release || loading || entering;
+        {
+            /* The game must not read W A S D, Space or Q E while the menu is open (not while a name is typed). */
+            static int kb_blocked;
+            int want_block = focused && open && !typing;
+            if (want_block != kb_blocked) {
+                BYTE *hook = module_at("ScriptHookLSWSS.dll", HOOK_STAMP);
+                void (*block_keys)(char) = hook ? (void (*)(char))(void *)GetProcAddress((HMODULE)hook, "BlockKeyboardInput") : NULL;
+                if (block_keys) {
+                    block_keys((char)want_block);
+                    kb_blocked = want_block;
+                    say("game keyboard blocked", (unsigned)want_block);
+                }
+            }
+        }
+        {
+            static int shown = -1;
+            int code = (hub ? 1 : 0) | (open ? 2 : 0) | (typing ? 4 : 0) | (wait_release ? 8 : 0) |
+                       (custom_visible && custom_visible() ? 16 : 0) | (creator_menu() ? 32 : 0) | (loading ? 64 : 0) | (entering ? 128 : 0);
+            if (code != shown) {
+                shown = code;
+                say("block state hub1 open2 typing4 wait8 visible16 creator32 loading64 entering128", code);
+            }
+        }
 
         load_drawing();
         icons = glyphs_ready(module_at("ScriptHookLSWSS.dll", HOOK_STAMP), say);
@@ -737,10 +946,77 @@ static DWORD WINAPI poll(LPVOID unused) {
         int dark = icons ? creator_curtain() : 0;
         glyphs_curtain(dark);
         show_hint(dark ? HINT_NONE : loading ? HINT_LOADING : hint);
+        update_title(dark);
+        {
+            static ULONGLONG opened_at;
+            if (!open) opened_at = 0; else if (!opened_at) opened_at = now;
+            int view = focused && open && !typing && !hub && creator_menu() && now - opened_at > 800;
+            float turn = stick_x, zoom = stick_y;
+            if (view) {
+                if (GetAsyncKeyState('E') & 0x8000) turn += 1.0f;
+                if (GetAsyncKeyState('Q') & 0x8000) turn -= 1.0f;
+                if (GetAsyncKeyState(VK_OEM_PLUS) & 0x8000) zoom += 1.0f;
+                if (GetAsyncKeyState(VK_OEM_MINUS) & 0x8000) zoom -= 1.0f;
+                zoom += (float)InterlockedExchange(&wheel_notches, 0) * 0.12f / (VIEW_ZOOM_PER_S * 0.016f);
+            } else
+                InterlockedExchange(&wheel_notches, 0);
+            if (view && ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000))
+                InterlockedExchangeAdd(&view_in_delta, InterlockedExchange(&mouse_dx, 0) * VIEW_MOUSE_MDEG);
+            else
+                InterlockedExchange(&mouse_dx, 0);
+            view_in_turn = turn;
+            view_in_zoom = zoom;
+            view_in_active = view;
+            /* With the world ticking, the tick applies it in step with the frames. */
+            static uint64_t ticks_seen;
+            static ULONGLONG ticks_at;
+            if (world_ticks != ticks_seen) { ticks_seen = world_ticks; ticks_at = now; }
+            if ((view || view_has_written) && now - ticks_at > 100)
+                view_update();
+        }
         was_open = open;
         before = buttons;
     }
     return 0;
+}
+
+
+/* The game turns each pad into one common record (vtable slot 0 of XInputDevicePC, PS4PadInputDevicePC and
+ * SwitchProControllerInputDevicePC): +0x10..+0x2f sticks and triggers, +0x30 buttons. Filtering that record
+ * covers every pad type, not only XInput. Each slot is checked against its known function before patching. */
+typedef void (*poll_fn)(void *, ULONG_PTR, ULONG_PTR, ULONG_PTR);
+static struct device_filter { DWORD vtable, poll; poll_fn real; const char *name; } device_filters[] = {
+    {0x4325e68, 0x3447c50, NULL, "XInput"},
+    {0x4325ea8, 0x344c7a0, NULL, "PS4"},
+    {0x4326e10, 0x344d830, NULL, "SwitchPro"},
+};
+static void neutral_pad(struct device_filter *f, void *self, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c) {
+    f->real(self, a, b, c);
+    if (block_game)
+        memset((BYTE *)self + 0x10, 0, 0x24); /* +0x10..+0x33: axes, triggers, buttons */
+}
+#define DEVICE_WRAPPER(n) static void device_poll_##n(void *s, ULONG_PTR a, ULONG_PTR b, ULONG_PTR c) { neutral_pad(&device_filters[n], s, a, b, c); }
+DEVICE_WRAPPER(0) DEVICE_WRAPPER(1) DEVICE_WRAPPER(2)
+static void (*const device_wrappers[])(void *, ULONG_PTR, ULONG_PTR, ULONG_PTR) = {device_poll_0, device_poll_1, device_poll_2};
+
+static int install_device_filters(HMODULE exe) {
+    int n = 0;
+    for (int i = 0; i < 3; i++) {
+        struct device_filter *f = &device_filters[i];
+        void **slot = (void **)((BYTE *)exe + f->vtable);
+        if ((BYTE *)*slot != (BYTE *)exe + f->poll) {
+            say("pad device slot differs", f->vtable);
+            continue;
+        }
+        DWORD old;
+        if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old))
+            continue;
+        f->real = (poll_fn)*slot;
+        *slot = (void *)device_wrappers[i];
+        VirtualProtect(slot, sizeof *slot, old, &old);
+        n++;
+    }
+    return n;
 }
 
 static DWORD WINAPI start(LPVOID unused) {
@@ -756,6 +1032,7 @@ static DWORD WINAPI start(LPVOID unused) {
     if (old)
         real_get_state = (get_state_fn)old;
     say("game controller filter installed", old != NULL);
+    say("pad device filters installed", (unsigned)install_device_filters(exe));
     CloseHandle(CreateThread(NULL, 0, watch_keyboard, NULL, 0, NULL));
     return poll(NULL);
 }

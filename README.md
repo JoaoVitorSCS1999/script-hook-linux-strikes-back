@@ -7,11 +7,11 @@ controller support with the game's own button icons.
 
 Set `MINHOOK_DIR` to the source directory of [MinHook](https://github.com/TsudaKageyu/minhook) with its include, src and LICENSE.txt files. It defaults to `../minhook`. The build links MinHook into the controller DLL. Players need no extra installation.
 
-## Independent lightsaber colors in v0.6.0
+## Independent lightsaber colors
 
-In the character creator, select **Character Class → a saber class → Saber Color**. Choose Default, Blue, Green, Purple, Yellow, Red or White. The original class determines abilities and fighting style. The selected color applies to both blades on dual-saber characters.
+In the character creator, select **Character Class → a saber class → Saber Color**. Choose Default, Blue, Green, Purple, Yellow, Red or White. The original class determines abilities and fighting style. For Ahsoka or Ventress, choose **Left Saber Color**, then **Right Saber Color**. Each hand can keep its class default. Maul uses one color for both ends.
 
-For example, select Ventress and choose Yellow. Her class label still describes the default red blades. Save normally and keep the matching `.saber` file beside the `.dat` when moving or sharing a character. Existing saves without a color file retain their original appearance.
+For example, select Ventress and choose Yellow on the left and Purple on the right. Her class label still describes the default red blades. Save normally and keep the matching `.saber` file beside the `.dat` when moving or sharing a character. Existing saves without a color file retain their original appearance.
 
 [Download the all-in-one ZIP](https://github.com/JoaoVitorSCS1999/script-hook-linux-strikes-back/releases/latest/download/linux-strikes-back-all-in-one.zip) · [Compatibility and test notes](SABERS.md)
 

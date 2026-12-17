@@ -103,11 +103,21 @@ static int tint_model(Addr c,int color) {
 
 // Visit only children of the current player. Both holstered and drawn items
 // occur here, with a distinct FX subtree for each blade of a dual class.
-static int visit_sabers(Addr e,int color,int depth,int inside,int *budget) {
+static int visit_sabers(Addr e,SaberColors colors,int depth,int inside,int *budget) {
     if (depth>14 || *budget<=0 || ptr(e)!=game+0x41e8b90) return 0;
+    // Prefab order differs between classes. Resolve the hand on the item,
+    // and pass its color only to descendants of that item.
+    if (colors.left!=colors.right) {
+        if (named(e+0x60,"AsajjjVentress_DualLightsaber_Left") || named(e+0x60,"DualLightsaber_AhsokaTano_L"))
+            colors=shared_color(colors.left);
+        else if (named(e+0x60,"AsajjjVentress_DualLightsaber_Right") || named(e+0x60,"DualLightsaber_AhsokaTano_R"))
+            colors=shared_color(colors.right);
+    }
+    int color=colors.left==colors.right?colors.left:0;
     if (named(e+0x60,"VFX_Item_DefaultLightsaber") ||
         named(e+0x60,"VFX_Item_KyloRenLightSaber1") ||
         named(e+0x60,"VFX_Item_BlackLightSaber")) inside=1;
+    if (inside && !color) return 0;
     if (inside && named(e+0x60,"Lighsaber_Light")) {
         Addr light=component(e,0x43339c0);
         if (light && ptr(light+0x58)==game+0x4333ae0 && ptr(light+0x90)) tint(LIGHT,light,color);
@@ -119,7 +129,7 @@ static int visit_sabers(Addr e,int color,int depth,int inside,int *budget) {
     int cores=0;
     for (Addr c=ptr(e+0x88);c && c!=e+0x50 && --*budget>0;c=ptr(c+0x30)) {
         Addr vt=ptr(c);
-        if (vt==game+0x41e8b90) cores+=visit_sabers(c,color,depth+1,inside,budget);
+        if (vt==game+0x41e8b90) cores+=visit_sabers(c,colors,depth+1,inside,budget);
         else if (inside && vt==game+0x4334cb8) cores+=tint_model(c,color);
     }
     return cores;
@@ -129,19 +139,22 @@ static int visit_sabers(Addr e,int color,int depth,int inside,int *budget) {
 // player only. Retry a partially constructed rig for a bounded period.
 static struct {
     Addr entity;
-    int color,expected,play;
+    SaberColors color;
+    int expected,play;
     ULONGLONG until,next;
 } request;
 static volatile LONG queued;
 static SRWLOCK saber_lock=SRWLOCK_INIT;
-static void character_loaded(int color,int play,int expected) {
+static void character_loaded(SaberColors color,int play,int expected) {
     AcquireSRWLockExclusive(&saber_lock);
-    request.color=0;
-    if (color>0 && (size_t)color<ARRAYSIZE(palette) && saber_api_ready()) {
-        request.expected=expected;
+    request.expected=0;
+    if (expected && colored(color) && (size_t)color.left<ARRAYSIZE(palette) &&
+        (size_t)color.right<ARRAYSIZE(palette) && saber_api_ready()) {
         request.entity=player();
-        if (request.expected && request.entity) {
-            say("Saber requested",color);
+        if (request.entity) {
+            request.expected=color.left==color.right?expected:!!color.left+!!color.right;
+            say("Saber left",color.left);
+            say("Saber right",color.right);
             request.play=play;
             request.next=0;
             request.until=GetTickCount64()+10000;
@@ -152,18 +165,18 @@ static void character_loaded(int color,int play,int expected) {
 }
 static void color_frame(void) {
     if (TryAcquireSRWLockExclusive(&saber_lock)) {
-        if (request.color) {
+        if (request.expected) {
             if (!saber_api_ready() || GetTickCount64()>request.until || player()!=request.entity ||
                 (!request.play && *(volatile int *)(custom_base+0x35f60)!=2)) {
-                say("Saber cancelled or timed out",request.color);
-                request.color=0;
+                say("Saber cancelled or timed out",request.expected);
+                request.expected=0;
             }
             else {
                 int budget=4096;
                 int cores=visit_sabers(request.entity,request.color,0,0,&budget);
                 if (cores>=request.expected) {
                     say("Saber blades verified",cores);
-                    request.color=0;
+                    request.expected=0;
                 } else request.next=GetTickCount64()+400;
             }
         }
@@ -173,7 +186,7 @@ static void color_frame(void) {
 }
 static void poll_sabers(ULONGLONG now) {
     if (!TryAcquireSRWLockShared(&saber_lock)) return;
-    int due=request.color && now>=request.next && !InterlockedCompareExchange(&queued,1,0);
+    int due=request.expected && now>=request.next && !InterlockedCompareExchange(&queued,1,0);
     ReleaseSRWLockShared(&saber_lock);
     if (due) dispatch(color_frame);
 }

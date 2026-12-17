@@ -25,7 +25,8 @@ F4 and F3 also open the respective modules. At the hologram press B or F.
 Create scripts/CharacterCustomizer/ for your own character packs. Keep existing .dat and
 .ini files on upgrade. Replace both CharacterCustomizer.dll and LSWSSPad.dll.
 In Character Class, choose a saber class and open Saber Color. Select Default,
-Blue, Green, Purple, Yellow, Red or White. Both blades use the selected color.
+Blue, Green, Purple, Yellow, Red or White. Ahsoka and Ventress have separate
+left and right color menus. Maul uses one color for both ends.
 Keep each .saber file beside its matching .dat when copying or updating saves.
 The optional Ventress class requires the Clone Wars DLC. Entering the creator
 can crash. Save your progress first.

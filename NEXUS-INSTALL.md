@@ -1,3 +1,9 @@
+## New in v0.7.0
+
+- **Rotate and zoom in the customizer.** Right stick, or Q/E, or hold a mouse button and drag, turns the character. Right stick up/down, the mouse wheel or +/- zoom the camera.
+- **Keyboard menu.** W/S move, D/Enter/Space select, A/Backspace go back. The numpad still works.
+- **No leaking input.** The game no longer reacts to the controller while a mod menu is open or while the customizer loads. This covers Xbox, PlayStation and Switch Pro pads. WASD, Space and Q/E are blocked in the game while the customizer is open.
+
 ## New in v0.5.0
 
 - Browse nested character packs in **scripts/CharacterCustomizer/**. Folder titles resize to fit, and saving a duplicate name creates a numbered copy.

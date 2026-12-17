@@ -34,7 +34,7 @@ static void expect(const char *path, const char *contents) {
 }
 static int mode;
 static int loaded=-1;
-static void capture(int color,int play,int blades) { assert(mode==play && blades==mode); loaded=color; }
+static void capture(SaberColors color,int play,int blades) { assert(mode==play && blades==2*mode); loaded=color.left; assert(color.right==3*mode); }
 static void load_stub(void) {
     CCMenu *native=(CCMenu *)(custom_base+(mode ? 0x35200 : 0x350b0));
     char *stem=chars(&native->rows[native->index].label);
@@ -86,11 +86,11 @@ int main(void) {
         if (mode) {
             FILE *f=fopen(ROOT "A/Long nested folder/Luke.dat","wb");
             assert(f);
-            fputs("\"Chars/Minifig/MaceWindu/MaceWindu.prefab_baked\", ",f);
+            fputs("\"Chars/Minifig/AsajjVentress/AsajjVentress.prefab_baked\", ",f);
             fclose(f);
             f=fopen(ROOT "A/Long nested folder/Luke.saber","wb");
             assert(f);
-            fputs("Yellow",f);
+            fputs("Yellow,Purple",f);
             fclose(f);
         }
         pick(mode,"Luke");
@@ -104,8 +104,13 @@ int main(void) {
     assert(!save_copy("../escape",write_file));
     expect(ROOT "Luke.dat","Luke");
     expect(ROOT "A/Luke.dat","A/Luke");
-    expect(ROOT "A/Long nested folder/Luke.dat","\"Chars/Minifig/MaceWindu/MaceWindu.prefab_baked\", ");
+    expect(ROOT "A/Long nested folder/Luke.dat","\"Chars/Minifig/AsajjVentress/AsajjVentress.prefab_baked\", ");
     expect(ROOT "A/Long nested folder/Luke (2).dat","A/Long nested folder/~cc-");
     expect(ROOT "A/Long nested folder/Luke (3).dat","A/Long nested folder/~cc-");
+    editor_color=(SaberColors){0,6};
+    assert(save_copy("Pair",write_file));
+    expect(ROOT "A/Long nested folder/Pair.saber","Default,White");
+    SaberColors pair=saved_color(ROOT "A/Long nested folder/Pair.dat");
+    assert(!pair.left && pair.right==6);
     puts("Folder navigation, load dispatch and save isolation passed");
 }
