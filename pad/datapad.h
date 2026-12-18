@@ -773,23 +773,50 @@ static void datapad_trace_model(void) {
  * torn down at 70-140 ms and a new one, with its own model object, appears at 80-180 ms and never changes after that (it is born ready). So the signal is
  * "the component is a different one than at the start and the same for two polls in a row", with model and material set. If it does not change in 600 ms
  * the model was not replaced (the same base character) and there is nothing to wait for. max_ms is only a guard against a hang. Returns the ms waited. */
+/* The base prefab the file asks for (its first quoted string, without folders and extension), and the name of the player's entity. */
+static char datapad_prev_name[96];   /* the player's entity name at the click, BEFORE the identity change (afterwards the entity is the new one) */
+static int datapad_requested_prefab(char *out, size_t cap) {
+    char text[512];
+    FILE *in = fopen(last_path, "rb");
+    if (!in) return 0;
+    size_t n = fread(text, 1, sizeof text, in);
+    fclose(in);
+    return datapad_prefab_name(text, n, out, cap);
+}
 static double datapad_wait_model(DWORD max_ms) {
     double t0 = dp_now();
+    char want[96];
+    int known = datapad_requested_prefab(want, sizeof want);
+    if (dp_timing()) {
+        void *player = datapad_get_player ? datapad_get_player() : NULL;
+        char v[260];
+        snprintf(v, sizeof v, "file asks '%s', player before '%s', now '%s'", known ? want : "?", datapad_prev_name,
+                 player && dp_readable(player, 0x70) ? datapad_entity_name(player) : "");
+        say_text("datapad: prefab compare", v);
+    }
     const BYTE *first = NULL, *last = NULL;
-    int stable = 0;
+    int stable = 0, same = 0;
     const char *how = "guard";
     while (dp_now() - t0 < (double)max_ms) {
         datapad_real_sleep(10);
         void *player = datapad_get_player ? datapad_get_player() : NULL;
         DatapadString nm;
-        if (!player || !datapad_find_component || !datapad_string(&nm, "nttRenderTTExportObject")) { stable = 0; continue; }
+        if (!player || !datapad_find_component || !datapad_string(&nm, "nttRenderTTExportObject")) { stable = same = 0; continue; }
         const BYTE *comp = datapad_find_component(player, &nm);
-        if (!comp || !dp_readable(comp, 0x260)) { stable = 0; last = NULL; continue; }
+        if (!comp || !dp_readable(comp, 0x260)) { stable = same = 0; last = NULL; continue; }
         if (!first) first = comp;
         if (comp != first) {
+            same = 0;
             stable = (comp == last) ? stable + 1 : 0;
             if (stable >= 2 && *(const void * const *)(comp + 0x1b0) && *(const void * const *)(comp + 0x258)) { how = "replaced"; break; }
-        } else if (dp_now() - t0 > 600.0) { how = "unchanged"; break; }
+        } else {
+            /* Measured: when the model is not going to be replaced the entity already carries the requested prefab's name; when it is, it shows the
+             * transition name (chars/minifig/hologram/...) first. The same name and the same component for 3 polls in a row: nothing to wait for. */
+            const char *have = dp_readable(player, 0x70) ? datapad_entity_name(player) : "";
+            same = (known && !_stricmp(want, have)) ? same + 1 : 0;
+            if (same >= 3) { how = "same prefab"; break; }
+            if (dp_now() - t0 > 600.0) { how = "unchanged"; break; }
+        }
         last = comp;
     }
     double ms = dp_now() - t0;
@@ -840,6 +867,11 @@ static DWORD WINAPI datapad_thread(LPVOID arg) {
     char *rel = (char *)arg;
     char path[MAX_PATH];
     datapad_spy_install();
+    datapad_prev_name[0] = 0;
+    if (datapad_get_player) {
+        void *player = datapad_get_player();
+        if (player && dp_readable(player, 0x70)) snprintf(datapad_prev_name, sizeof datapad_prev_name, "%s", datapad_entity_name(player));
+    }
     double load_t0 = dp_now();
     datapad_poll_ms = datapad_poll_n = 0;
     datapad_sleep_log = 1;
