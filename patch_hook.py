@@ -122,5 +122,326 @@ struct.pack_into('<I', d, sec + 8, cave2 + len(code2) - va)
 fade = off(0x1800428f1 - BASE)
 assert bytes(d[fade:fade + 5]) == bytes.fromhex('e8da2dfeff'), 'unexpected bytes at the fade draw'
 d[fade:fade + 5] = b'\x90' * 5
+
+# ---------------------------------------------------------------------------------------------
+# Patches 4..8 live in a new section, ".shpatch" (the .text padding is almost used up).
+#  4. GameMainThreadCallFunc: a FIFO ring with a spin lock, drained completely (the calls queued when
+#     the frame starts) every frame. The original was a LIFO vector without a lock, one call per frame.
+#  5. Unload (INSERT): the queued calls, ImGui menus, rectangles and texts are dropped BEFORE the
+#     scripts' DLLs are freed (they pointed into the freed code).
+#  6. After the API is resolved, every function slot that is empty or outside the game image points to
+#     a stub that returns 0 and is written to ScriptHookLSWSS.log ("unres slot xxx").
+#  7. INSERT only counts when the game's window has the focus.
+#  8. Optional (env SHL_ADDTOPARTY_P6=1): AddToParty passes p6=1 like the game does. Not tested in game.
+# ---------------------------------------------------------------------------------------------
+import os
+sec_tab = sec + 8 * 40                     # the 9th section header (checked empty below)
+nsec = struct.unpack_from('<H', d, pe + 6)[0]
+assert nsec == 8 and not any(d[sec_tab:sec_tab + 40]), 'unexpected section table'
+opt = pe + 24
+size_of_image = struct.unpack_from('<I', d, opt + 56)[0]
+file_align = struct.unpack_from('<I', d, opt + 36)[0]
+sec_align = struct.unpack_from('<I', d, opt + 32)[0]
+new_va = (size_of_image + sec_align - 1) & ~(sec_align - 1)
+new_raw = (len(d) + file_align - 1) & ~(file_align - 1)
+
+def at_text(a, n):
+    o = off(a - BASE)
+    return bytes(d[o:o + n])
+# Every original byte sequence is checked: another DLL version is refused.
+assert at_text(0x18003a760, 5) == bytes.fromhex('48894c2408'), 'GameMainThreadCallFunc differs'
+
+assert at_text(0x18003eb10, 9) == bytes.fromhex('4053' '4883ec20' '488bd9'), 'queue drain differs'
+assert at_text(0x18004317e, 8) == bytes.fromhex('33c9ff156a920000'), 'unload site differs'
+assert at_text(0x180043159, 6) == bytes.fromhex('ff1589920000'), 'key poll site differs'
+assert at_text(0x18004314e, 5) == bytes.fromhex('e81d9affff'), 'resolver call differs'
+assert at_text(0x18003c9d6, 9) == bytes.fromhex('450fb6c9' '4889442428'), 'AddToParty differs'
+
+CALLED = ['ceb8', 'cec0', 'cec8', 'ced0', 'ced8', 'cee0', 'cee8', 'cef0', 'cef8', 'cf00', 'cf08', 'cf10', 'cf18',
+          'cf20', 'cf28', 'cf38', 'cf48', 'cf50', 'cf58', 'cf68', 'cf70', 'cf78', 'cf80', 'cf88', 'cf90', 'cf98',
+          'cfa0', 'cfc0', 'cfe8', 'cff0', 'cff8', 'd000', 'd008', 'd010', 'd018', 'd020', 'd028', 'd030', 'd038',
+          'd040', 'd048']
+slots = '\n'.join(f'    .long 0x5{x}' for x in CALLED)
+SYM = dict(
+    IAT_GMH=0x18004c120, IAT_GPA=0x18004c0a8, IAT_FG=0x18004c440, IAT_GAKS=0x18004c3e8, IAT_BEEP=0x18004c3f0,
+    F_SPAWN=0x18003e420, F_LOG=0x18003a570, F_RESOLVE=0x18003cb70, TRAMP=0x18005d060,
+    MENU_B=0x18005d150, MENU_E=0x18005d158, RECT_B=0x18005d120, RECT_E=0x18005d128,
+    TEXT_B=0x18005d180, TEXT_E=0x18005d188, VEC_B=0x18005d168, VEC_E=0x18005d170, NEWVA=new_va)
+asm5 = f"""
+.intel_syntax noprefix
+.globl _start
+.macro ACQ
+    lea r8, [rip + LOCK]
+9990:
+    mov eax, 1
+    xchg eax, dword ptr [r8]
+    test eax, eax
+    jz 9991f
+    pause
+    jmp 9990b
+9991:
+.endm
+.macro REL
+    mov dword ptr [rip + LOCK], 0
+.endm
+_start:
+enqueue:                      # rcx = callback; drops it if 256 are already waiting
+    ACQ
+    mov eax, dword ptr [rip + TAIL]
+    mov edx, eax
+    sub edx, dword ptr [rip + HEAD]
+    cmp edx, 256
+    jae 1f
+    mov edx, eax
+    and edx, 255
+    lea r9, [rip + RING]
+    mov qword ptr [r9 + rdx*8], rcx
+    inc eax
+    mov dword ptr [rip + TAIL], eax
+1:  REL
+    ret
+.balign 16
+drain:                        # replaces the per-frame detour; rcx = original argument
+    push rbx
+    push rsi
+    sub rsp, 0x28
+    mov rbx, rcx
+    call F_SPAWN
+    ACQ
+    mov esi, dword ptr [rip + TAIL]
+    sub esi, dword ptr [rip + HEAD]
+    REL
+2:  test esi, esi
+    jle 4f
+    ACQ
+    mov eax, dword ptr [rip + HEAD]
+    cmp eax, dword ptr [rip + TAIL]
+    je 3f
+    mov edx, eax
+    and edx, 255
+    lea r9, [rip + RING]
+    mov rcx, qword ptr [r9 + rdx*8]
+    inc eax
+    mov dword ptr [rip + HEAD], eax
+    REL
+    call rcx
+    dec esi
+    jmp 2b
+3:  REL
+4:  mov rcx, rbx
+    add rsp, 0x28
+    pop rsi
+    pop rbx
+    jmp qword ptr [rip + TRAMP]
+.balign 16
+unload_prep:                  # called instead of MessageBeep(0) on the first INSERT
+    sub rsp, 0x28
+    ACQ
+    mov eax, dword ptr [rip + TAIL]
+    mov dword ptr [rip + HEAD], eax
+    REL
+    mov rax, qword ptr [rip + MENU_B]
+    mov qword ptr [rip + MENU_E], rax
+    mov rax, qword ptr [rip + RECT_B]
+    mov qword ptr [rip + RECT_E], rax
+    mov rax, qword ptr [rip + TEXT_B]
+    mov qword ptr [rip + TEXT_E], rax
+    xor ecx, ecx
+    call qword ptr [rip + IAT_BEEP]
+    add rsp, 0x28
+    ret
+.balign 16
+keypoll:                      # ecx = key; returns bit 0 set only if a key press happened with the game focused
+    sub rsp, 0x38
+    call qword ptr [rip + IAT_GAKS]
+    test al, 1
+    jz 8f
+    call qword ptr [rip + IAT_FG]
+    test rax, rax
+    jz 7f                     # no foreground window known (Proton): accept the key
+    mov qword ptr [rsp + 0x30], rax
+    lea rcx, [rip + s_user32]
+    call qword ptr [rip + IAT_GMH]
+    mov rcx, rax
+    lea rdx, [rip + s_gwtpi]
+    call qword ptr [rip + IAT_GPA]
+    test rax, rax
+    jz 7f
+    mov dword ptr [rsp + 0x28], 0
+    mov rcx, qword ptr [rsp + 0x30]
+    lea rdx, [rsp + 0x28]
+    call rax
+    cmp dword ptr [rsp + 0x28], 0
+    je 7f
+    lea rcx, [rip + s_kernel32]
+    call qword ptr [rip + IAT_GMH]
+    mov rcx, rax
+    lea rdx, [rip + s_gcpi]
+    call qword ptr [rip + IAT_GPA]
+    test rax, rax
+    jz 7f
+    call rax
+    cmp eax, dword ptr [rsp + 0x28]
+    jne 6f
+7:  mov eax, 1
+    jmp 8f
+6:  xor eax, eax
+8:  add rsp, 0x38
+    ret
+.balign 16
+resolve_guard:                # replaces the call to the API resolver
+    push rbx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    push r14
+    sub rsp, 0x68
+    xor r14d, r14d
+    call F_RESOLVE
+    xor ecx, ecx
+    call qword ptr [rip + IAT_GMH]
+    mov rbx, rax
+    mov eax, dword ptr [rbx + 0x3c]
+    mov esi, dword ptr [rbx + rax + 0x50]
+    add rsi, rbx
+    lea r12, [rip + _start]
+    sub r12, offset NEWVA
+    lea rdi, [rip + slot_list]
+10: mov eax, dword ptr [rdi]
+    test eax, eax
+    jz 20f
+    lea r13, [r12 + rax]
+    mov rcx, qword ptr [r13]
+    cmp rcx, rbx
+    jb 11f
+    cmp rcx, rsi
+    jb 12f
+11: inc r14d
+    lea rcx, [rip + stub_zero]
+    mov qword ptr [r13], rcx
+    mov rax, 0x6c73207365726e75
+    mov qword ptr [rsp + 0x30], rax
+    mov word ptr [rsp + 0x38], 0x746f
+    mov byte ptr [rsp + 0x3a], 0x20
+    lea r8, [rip + s_hex]
+    mov edx, dword ptr [rdi]
+    mov ecx, edx
+    shr ecx, 8
+    and ecx, 15
+    mov al, byte ptr [r8 + rcx]
+    mov byte ptr [rsp + 0x3b], al
+    mov ecx, edx
+    shr ecx, 4
+    and ecx, 15
+    mov al, byte ptr [r8 + rcx]
+    mov byte ptr [rsp + 0x3c], al
+    and edx, 15
+    mov al, byte ptr [r8 + rdx]
+    mov byte ptr [rsp + 0x3d], al
+    mov byte ptr [rsp + 0x3e], 0
+    mov qword ptr [rsp + 0x40], 14
+    mov qword ptr [rsp + 0x48], 15
+    lea rcx, [rsp + 0x30]
+    call F_LOG
+12: add rdi, 4
+    jmp 10b
+20: mov rax, qword ptr [rip + VEC_E]
+    sub rax, qword ptr [rip + VEC_B]
+    xor edx, edx
+    mov ecx, 0x78
+    div rcx                   # classes the parser found
+    mov rdx, 0x73616c6320697061   # "api clas"
+    mov r9d, 0x20736573           # "ses "
+    call log_num
+    mov eax, r14d
+    mov rdx, 0x6f74207365726e75   # "unres to"
+    mov r9d, 0x206c6174           # "tal "
+    call log_num
+    add rsp, 0x68
+    pop r14
+    pop r13
+    pop r12
+    pop rdi
+    pop rsi
+    pop rbx
+    ret
+log_num:                      # eax = number (capped at 999), rdx = first 8 chars, r9d = next 4; logs the 15-char line
+    cmp eax, 999
+    jbe 1f
+    mov eax, 999
+1:  mov qword ptr [rsp + 0x38], rdx
+    mov dword ptr [rsp + 0x40], r9d
+    xor edx, edx
+    mov ecx, 100
+    div ecx
+    add al, 0x30
+    mov byte ptr [rsp + 0x44], al
+    mov eax, edx
+    xor edx, edx
+    mov ecx, 10
+    div ecx
+    add al, 0x30
+    mov byte ptr [rsp + 0x45], al
+    add dl, 0x30
+    mov byte ptr [rsp + 0x46], dl
+    mov byte ptr [rsp + 0x47], 0
+    mov qword ptr [rsp + 0x48], 15
+    mov qword ptr [rsp + 0x50], 15
+    lea rcx, [rsp + 0x38]
+    sub rsp, 0x28
+    call F_LOG
+    add rsp, 0x28
+    ret
+stub_zero:
+    xor eax, eax
+    ret
+s_user32: .asciz "user32.dll"
+s_kernel32: .asciz "kernel32.dll"
+s_gwtpi: .asciz "GetWindowThreadProcessId"
+s_gcpi: .asciz "GetCurrentProcessId"
+s_hex: .asciz "0123456789abcdef"
+.balign 4
+slot_list:
+{slots}
+    .long 0
+.balign 64
+LOCK: .long 0
+HEAD: .long 0
+TAIL: .long 0
+.balign 64
+RING: .fill 256, 8, 0
+"""
+with tempfile.TemporaryDirectory() as t:
+    t = pathlib.Path(t)
+    (t / 'e.s').write_text(asm5)
+    subprocess.run(['as', '-o', t / 'e.o', t / 'e.s'], check=True)
+    defs = [f'--defsym={k}={v:#x}' for k, v in SYM.items()]
+    subprocess.run(['ld', f'-Ttext={BASE + new_va:#x}', '-e', '_start', *defs, '-o', t / 'e.elf', t / 'e.o'], check=True)
+    subprocess.run(['objcopy', '-O', 'binary', '-j', '.text', t / 'e.elf', t / 'e.bin'], check=True)
+    ext = (t / 'e.bin').read_bytes()
+    syms = subprocess.run(['nm', t / 'e.elf'], check=True, capture_output=True, text=True).stdout
+addr = {l.split()[2]: int(l.split()[0], 16) for l in syms.splitlines() if len(l.split()) == 3}
+d += bytes(new_raw - len(d))
+d += ext + bytes(((len(ext) + file_align - 1) & ~(file_align - 1)) - len(ext))
+hdr = b'.shpatch' + struct.pack('<IIIIIIHHI', len(ext), new_va, (len(ext) + file_align - 1) & ~(file_align - 1),
+                                new_raw, 0, 0, 0, 0, 0xE0000060)
+d[sec_tab:sec_tab + 40] = hdr
+struct.pack_into('<H', d, pe + 6, nsec + 1)
+struct.pack_into('<I', d, opt + 56, new_va + ((len(ext) + sec_align - 1) & ~(sec_align - 1)))
+
+def jmp5(site, target, pad=0, opcode=0xe9):
+    o = off(site - BASE)
+    d[o:o + 5 + pad] = bytes([opcode]) + struct.pack('<i', target - site - 5) + b'\x90' * pad
+jmp5(0x18003a760, addr['enqueue'])               # GameMainThreadCallFunc
+jmp5(0x18003eb10, addr['drain'])                 # per-frame detour
+jmp5(0x18004317e, addr['unload_prep'], 3, 0xe8)  # xor ecx,ecx / call MessageBeep
+o = off(0x180043159 - BASE)                      # call [GetAsyncKeyState]
+d[o:o + 6] = b'\xe8' + struct.pack('<i', addr['keypoll'] - 0x180043159 - 5) + b'\x90'
+jmp5(0x18004314e, addr['resolve_guard'], 0, 0xe8)
+if os.environ.get('SHL_ADDTOPARTY_P6') == '1':
+    o = off(0x18003c9da - BASE)
+    assert bytes(d[o:o + 5]) == bytes.fromhex('4889442428')
+    d[o:o + 5] = bytes.fromhex('c644242801')   # mov byte [rsp+0x28], 1  (p6)
 open(dst, 'wb').write(d)
-print(f'frame cave rva {cave2:#x}, {len(code2)} bytes')
+print(f'frame cave rva {cave2:#x}, {len(code2)} bytes; .shpatch rva {new_va:#x}, {len(ext)} bytes')
