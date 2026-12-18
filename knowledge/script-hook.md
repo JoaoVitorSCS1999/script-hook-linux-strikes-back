@@ -70,3 +70,13 @@ INSERT passed the focus check under Proton and unloaded 6 plugins, then the game
 `CharacterCustomizer.dll` (cached pointer to `CCMenuVisible`). Neither address is in `.shpatch`; the original hook also
 calls `FreeLibrary` on every script (not re-tested with the original). Decision: `RELOAD_SCRIPTS_KEY=0` in
 `ScriptHookLSWSS.ini` (45 = INSERT to re-enable). Patches 5 and 7 only matter if plugins learn to unhook on unload.
+
+## Log of the patches: `ScriptHookPatch.log` (game folder)
+One line per event, `HH:MM:SS.mmm [shpatch] ...`, written by our own code (the hook's `Log` export cannot take long strings):
+- `patch: ... active (call queue: FIFO, 256 slots; reload key code N, 0 = disabled)` once per boot, right before the API resolver runs.
+- `script: loaded <path>` / `script: FAILED to load <path> (Windows error N; ...)` for every plugin the hook loads.
+- `api: UNRESOLVED '<API name>' (hook slot rva xxxxx)` for each call slot the hook could not resolve (calls return 0), then
+  `api: N classes parsed; M of 41 API call slots unresolved` (M = 0 is the healthy case; N is the real count, not capped).
+- `queue: N GameMainThreadCallFunc calls dropped so far ...` (at most once per second) if 256 calls were waiting at once.
+- `reload key: dropped N queued calls, ...` and `reload key ignored: the game window does not have the focus`.
+This replaces the earlier `api classes 999` / `unres slot xxx` lines in `ScriptHookLSWSS.log`.
