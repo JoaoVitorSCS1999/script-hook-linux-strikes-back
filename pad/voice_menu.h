@@ -189,6 +189,7 @@ static const char *speaker_of(const char *dat) {
     return NULL;
 }
 static uintptr_t (*name_player)(void); // Script Hook GetPlayerEntity, bound by bind_sabers
+static uintptr_t custom_loaded_player; // the player entity right after a character was loaded from a file
 // "Speaker=<character file name>[|<player entity>]"; an empty file restores the game's names.
 static void name_apply(const char *dat) {
     char text[MAX_PATH+64]={0};

@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include <ctype.h>
 #include "glyphs.h"
 
 #define HOOK_STAMP 0x64dab915u
@@ -42,6 +43,7 @@ static void say(const char *what, unsigned value);
 #include "creator.h"
 #include "saber_runtime.h"
 #include "class_names.h"
+#include "prefab_paths.h"
 
 #define LATCH_MS 200   /* a press nobody reads in this time is dropped */
 #define REPEAT_AFTER 400
@@ -724,8 +726,9 @@ static void view_update_inner(void) {
     if (dt > 0.1f) dt = 0.1f;
     float turn = view_in_turn, zoom_step = view_in_zoom;
     int active = view_in_active;
-    if (!active) cam_t = NULL; /* the next opening asks again */
-    if (!active && !view_has_written) return;
+    /* The next opening asks again, but only once nothing is left to put back: after losing focus the zoom still
+     * has to return to 1.0 and that needs the camera, which must not be asked for again (half a second each). */
+    if (!active && !view_has_written) { cam_t = NULL; return; }
     BYTE *h = module_at("ScriptHookLSWSS.dll", HOOK_STAMP);
     void *(*player)(void) = h ? (void *(*)(void))GetProcAddress((HMODULE)h, "GetPlayerEntity") : NULL;
     LARGE_INTEGER tp; QueryPerformanceCounter(&tp);
@@ -820,6 +823,126 @@ static void view_update(void) {
 static void view_update(void) { view_update_inner(); }
 #endif
 
+/* Leaving the creator without having touched anything must give the player back the character they had.
+ * Entering swaps the player into "Character Customizer Player" (a plain civilian, all white) through the
+ * game's change-identity system; the exit only closes the menu. So: remember the prefab of the character
+ * while the creator is idle, note whether anything was selected, and on a clean exit ask for that prefab. */
+#define CREATOR_NAME "Character Customizer Player"
+static char orig_name[96];
+static uintptr_t orig_player;
+static int creator_session, creator_selected, orig_was_custom, restoring;
+static int select_vk = VK_NUMPAD5;
+static uintptr_t white_player; /* the creator's own player entity, seen while the menu is open */
+
+static void say_text(const char *label, const char *text) {
+    char line[200];
+    snprintf(line, sizeof line, "%s: %s", label, text && *text ? text : "(empty)");
+    say(line, 0);
+}
+
+static int entity_name(uintptr_t e, char *out, size_t size) {
+    out[0] = 0;
+    if (!e || IsBadReadPtr((void *)(e + 0x60), 8)) return 0;
+    const char *t = *(const char **)(e + 0x60);
+    if (!t || (uintptr_t)t < 0x10000 || IsBadReadPtr(t, 2)) return 0;
+    size_t n = 0;
+    while (n + 1 < size && !IsBadReadPtr(t + n, 1) && t[n]) { out[n] = t[n]; n++; }
+    out[n] = 0;
+    return n > 0;
+}
+
+static const char *prefab_for(const char *entity) {
+    char lower[96];
+    size_t n = 0;
+    for (; entity[n] && n < sizeof lower - 1; n++) lower[n] = (char)tolower((unsigned char)entity[n]);
+    lower[n] = 0;
+    for (size_t i = 0; i < sizeof prefab_paths / sizeof *prefab_paths; i++)
+        if (!strcmp(prefab_paths[i].name, lower)) return prefab_paths[i].path;
+    return NULL;
+}
+
+static DWORD WINAPI restore_thread(LPVOID arg) {
+    const char *path = (const char *)arg;
+    HMODULE hook = (HMODULE)module_at("ScriptHookLSWSS.dll", HOOK_STAMP);
+    void *(*get_world)(void *) = hook ? (void *(*)(void *))(void *)GetProcAddress(hook, "GetWorld") : NULL;
+    void *(*get_system)(void *) = hook ? (void *(*)(void *))(void *)GetProcAddress(hook, "GetChangeIdentitySystemFromWorld") : NULL;
+    void (*request)(void *, void *, const char *) = hook ? (void (*)(void *, void *, const char *))(void *)GetProcAddress(hook, "RequestChangeIdentityTo") : NULL;
+    uintptr_t now = player ? (uintptr_t)player() : 0;
+    char name[96];
+    if (get_world && get_system && request && now && entity_name(now, name, sizeof name) && !strcmp(name, CREATOR_NAME)) {
+        void *world = get_world((void *)now), *system = world ? get_system(world) : NULL;
+        if (system && now == (uintptr_t)player()) {
+            say("restoring the original character", 1);
+            request(system, (void *)now, path);
+            for (int i = 0; i < 1500 && (uintptr_t)player() == now; i++) Sleep(10);
+            say((uintptr_t)player() != now ? "original character restored" : "original character timed out", 1);
+        } else say("restore skipped: no change-identity system", 0);
+    } else say("restore skipped: player is not the creator one", 0);
+    restoring = 0;
+    return 0;
+}
+
+/* Called every poll. pressed: buttons that went down now (the keyboard's D, Enter and Space count as A). */
+static void creator_restore_tick(WORD pressed, int focused) {
+    BYTE *c = module_at("CharacterCustomizer.dll", CUSTOM_STAMP);
+    if (!c || !player || restoring) return;
+    /* 0 not in the hub or no player, 1 waiting in the hub for the enter button, 2 inside, 3 leaving
+     * (read from the customizer's own state machine). The swap into the white character happens on 1 -> 2. */
+    int state = *(volatile int *)(c + 0x35f60);
+    int inside = state >= 2;
+    uintptr_t now = (uintptr_t)player();
+    char name[96];
+    if (!inside && !creator_session) {
+        static int told;
+        if (!told && now) { told = 1; entity_name(now, name, sizeof name); say_text("first idle player", name); }
+        /* Idle: keep track of who the player is. A character loaded from a file is not restored. */
+        /* Not while the swap into the white character is under way (it keeps its prefab name for a moment),
+         * and never the white entity itself. */
+        int swapping = enter_asked && GetTickCount64() - enter_asked < 15000;
+        if (now && !swapping && now != white_player && now != orig_player &&
+            entity_name(now, name, sizeof name) && strcmp(name, CREATOR_NAME)) {
+            strcpy(orig_name, name);
+            say_text("player while idle", name);
+            orig_player = now;
+            orig_was_custom = custom_loaded_player && now == custom_loaded_player;
+        }
+        return;
+    }
+    if (inside) {
+        if (state == 2 && now) white_player = now;
+        if (!creator_session) { creator_session = 1; creator_selected = 0; say("creator session", 1); }
+        static int select_before;
+        int select_now = focused && (GetAsyncKeyState(select_vk) & 0x8000);
+        BYTE *menu = creator_menu();
+        if (menu && ((pressed & XINPUT_GAMEPAD_A) || (select_now && !select_before))) {
+            CCMenu *m = (CCMenu *)menu;
+            if (m->rows && m->index >= 0 && m->index < m->end - m->rows &&
+                m->rows[m->index].select != (void (*)(void))(c + 0x1d110)) {
+                if (!creator_selected) say("creator selection made", 1);
+                creator_selected = 1;
+            }
+        }
+        select_before = select_now;
+        /* A character loaded from a file or a player that changed under the menu is a choice too. */
+        if (state == 2 && custom_loaded_player && now == custom_loaded_player) creator_selected = 1;
+        return;
+    }
+    /* back to 0 or 1: the session is over. */
+    creator_session = 0;
+    int ours = entity_name(now, name, sizeof name) && !strcmp(name, CREATOR_NAME);
+    const char *path = orig_name[0] ? prefab_for(orig_name) : NULL;
+    say("creator closed, selected", creator_selected);
+    say_text("remembered original", orig_name);
+    say_text("its prefab", path);
+    if (!creator_selected && ours && !orig_was_custom && path) {
+        restoring = 1;
+        HANDLE t = CreateThread(NULL, 0, restore_thread, (LPVOID)path, 0, NULL);
+        if (t) CloseHandle(t); else restoring = 0;
+    } else if (!creator_selected && ours)
+        say(orig_was_custom ? "no restore: the previous character came from a file" : "no restore: prefab unknown", 0);
+    orig_player = 0; /* the white player is not an original to remember */
+}
+
 static DWORD WINAPI poll(LPVOID unused) {
     ULONGLONG station_until=0;
     const char *cc = ".\\scripts\\CharacterCustomizer.ini", *jp = ".\\scripts\\LSWSSJetPackMod.ini";
@@ -880,6 +1003,8 @@ static DWORD WINAPI poll(LPVOID unused) {
             if ((GetAsyncKeyState('A') | GetAsyncKeyState(VK_BACK)) & 0x8000) buttons |= XINPUT_GAMEPAD_B;
         }
         WORD pressed = buttons & (WORD)~before;
+        select_vk = menu[2].vk;
+        creator_restore_tick(pressed, focused);
         int open = menu_open(), typing = typing_name();
         if (pressed) {
             say("pad pressed", pressed);
