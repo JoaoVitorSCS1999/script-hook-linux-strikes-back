@@ -42,6 +42,9 @@ static BYTE *module_at(const char *name, uint32_t stamp);
 static void say(const char *what, unsigned value);
 #include "creator.h"
 #include "saber_runtime.h"
+static uint32_t stamp_of(HMODULE m);
+static void say_text(const char *label, const char *text);
+#include "datapad.h"
 #include "class_names.h"
 #include "prefab_paths.h"
 
@@ -82,7 +85,12 @@ static void press(int vk) {
 }
 static void release(int vk) { virtual_down[vk & 255] = 0; }
 
+/* The customizer's own character menu (F4, hub option 1) is a debugging tool now: the Datapad's "Created Characters" replaces it. It stays hidden unless
+ * scripts/LSWSSPad.ini has [DEBUG] CharacterMenu=1. */
+static int char_menu_debug, open_custom_vk = VK_F4;
 static SHORT answer(int mod, int vk) {
+    if (mod == MOD_CUSTOM && !char_menu_debug && (vk & 255) == (open_custom_vk & 255))
+        return 0;
     SHORT s = GetAsyncKeyState(vk);
     if (mod == MOD_CUSTOM && vk == back_key && (s & 1))
         exit_asked = 1;
@@ -971,6 +979,9 @@ static DWORD WINAPI poll(LPVOID unused) {
     ULONGLONG station_until=0;
     const char *cc = ".\\scripts\\CharacterCustomizer.ini", *jp = ".\\scripts\\LSWSSJetPackMod.ini";
     int open_custom = GetPrivateProfileIntA("KEYS", "OPEN_CHARACTER_MENU_KEY", VK_F4, cc);
+    open_custom_vk = open_custom;
+    char_menu_debug = GetPrivateProfileIntA("DEBUG", "CharacterMenu", 0, ".\\scripts\\LSWSSPad.ini") == 1;
+    say("character menu (debug ini)", (unsigned)char_menu_debug);
     int open_jet = GetPrivateProfileIntA("KEYS", "OPEN_MENU_KEY", VK_F3, jp);
     struct binding menu[] = {
         {XINPUT_GAMEPAD_DPAD_UP, GetPrivateProfileIntA("KEYS", "MENU_KEY_UP", VK_NUMPAD8, cc), 1},
@@ -1042,7 +1053,7 @@ static DWORD WINAPI poll(LPVOID unused) {
                      ((buttons & XINPUT_GAMEPAD_BACK) && (pressed & XINPUT_GAMEPAD_DPAD_UP));
         f2_before = f2;
         LONG choice = InterlockedExchange(&hub_key, 0);
-        int available = (custom ? 1 : 0) | (jet ? 2 : 0);
+        int available = (custom && char_menu_debug ? 1 : 0) | (jet ? 2 : 0);
         if (!focused || paused || open || typing || !available || loading)
             hub = 0;
         else if (toggle)
@@ -1051,7 +1062,7 @@ static DWORD WINAPI poll(LPVOID unused) {
             if (buttons & XINPUT_GAMEPAD_BACK) combo = 1;
             if (pressed & XINPUT_GAMEPAD_B) hub = 0;
             if (hub && !toggle) {
-                if (custom && (choice == '1' || (pressed & XINPUT_GAMEPAD_Y))) {
+                if (custom && char_menu_debug && (choice == '1' || (pressed & XINPUT_GAMEPAD_Y))) {
                     want[open_custom & 255] = 1;
                     hub = 0;
                 } else if (jet && (choice == '2' || (pressed & XINPUT_GAMEPAD_X))) {
@@ -1256,6 +1267,7 @@ static DWORD WINAPI start(LPVOID unused) {
         real_get_state = (get_state_fn)old;
     say("game controller filter installed", old != NULL);
     say("pad device filters installed", (unsigned)install_device_filters(exe));
+    say("datapad slot", (unsigned)install_datapad(exe));
     CloseHandle(CreateThread(NULL, 0, watch_keyboard, NULL, 0, NULL));
     return poll(NULL);
 }

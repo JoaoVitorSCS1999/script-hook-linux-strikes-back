@@ -20,8 +20,10 @@ In Steam > Properties > Launch Options enter
 WINEDLLOVERRIDES="dinput8=n,b" %command%
 
 Start in windowed or borderless mode. After loading, use F2 or View + D-pad Up.
-Choose 1 or Y for characters, 2 or X for JetPack. B closes the menu.
-F4 and F3 also open the respective modules. At the hologram press B or F.
+Choose 2 or X for JetPack. B closes the menu. F3 opens JetPack directly.
+Characters are chosen in the Datapad: open its Characters page and pick the
+Created Characters filter, below Extra. The old F4 menu is hidden; set
+[DEBUG] CharacterMenu=1 in scripts/LSWSSPad.ini to bring it back. At the hologram press B or F.
 Create scripts/CharacterCustomizer/ for your own character packs. Keep existing .dat and
 .ini files on upgrade. Replace both CharacterCustomizer.dll and LSWSSPad.dll.
 In Character Class, choose a saber class and open Saber Color. Select Default,

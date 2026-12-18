@@ -25,7 +25,7 @@ Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Charact
 
    `WINEDLLOVERRIDES="dinput8=n,b" %command%`
 
-4. Launch in borderless or windowed mode. After loading, press **F2** or **View + D-pad Up**. Choose **1 / Y** for characters or **2 / X** for JetPack. **F4** and **F3** still open the individual menus.
+4. Launch in borderless or windowed mode. After loading, press **F2** or **View + D-pad Up**. Choose **2 / X** for JetPack (**F3** opens it directly). Characters are picked in the Datapad's "Created Characters" filter; the old F4 menu is hidden (see below).
 
 For Steam on Linux with Proton, game build 11152800. Live gameplay testing of this combined build is pending. Avoid opening menus during loading. Entering the character creator may crash the game.
 
@@ -45,9 +45,35 @@ For the older patch-only method, use `linux-strikes-back-drop.zip` from v0.3.0 a
 
 Run `bash build.sh` with MinGW-w64 installed. Keep the original extracted mod folders beside this repository, or supply their parent with `--sources PATH`. Edit `unified.ini` and run `python3 unified.py` with the game closed. Pass the game folder explicitly for other Steam libraries. Use this instead of the manual installation below. Set Steam launch options to `WINEDLLOVERRIDES="dinput8=n,b" %command%`.
 
-F2 or View + D-pad Up toggles the menu. Choose 1 or Y for characters, 2 or X for jetpack, B to close. The original shortcuts still work. Avoid loading screens. Entering the character creator can crash the game on this build.
+F2 or View + D-pad Up toggles the menu. Choose 2 or X for jetpack, B to close. The F3 shortcut still works; the character menu (F4) is hidden unless `[DEBUG] CharacterMenu=1`. Avoid loading screens. Entering the character creator can crash the game on this build.
 
 Reapply after changing the module switches. This replaces the two module DLLs, loader, hook, font and pad plugin, keeping the first originals in `.lsw-unified`. Run `python3 unified.py --undo` before installing other versions. Settings and character files stay in place.
+
+## Created Characters in the Datapad
+
+The Datapad's character page gets a new filter button, below "Extra" and above "ALL CHARACTERS", that lists every character file under
+`scripts/CharacterCustomizer/` (subfolders too). A file you drop in the folder shows up the next time the page opens, with no list to edit.
+Choosing one loads it with the free-play loader. It replaces the old F4 character menu, which is hidden.
+
+On by default. Settings in `scripts/LSWSSPad.ini`:
+
+```
+[DATAPAD]
+Enabled=1                    ; 0 turns the Datapad filter off
+; DefaultDonor=BattleDroid   (icon used when the file's base character is not in the game's table)
+; Diagnostics=1              (logs how a custom row differs from its template, in ScriptHookPad.log)
+[DEBUG]
+CharacterMenu=0              ; 1 brings back the old F4 / F2 + 1 character menu (debugging only)
+```
+
+How it looks and behaves:
+- Each file is a slot of its own. The icon is the base character's (the file's first field, e.g. `Anakin_Padawan`), the name shown is the file name.
+- The button is a copy of "Extra" (same icon) labelled "Created Characters". Its count badge is hidden, since the game would show Extra's number.
+- Characters are always shown unlocked. Nothing about them is written to your save (only the game's usual autosave).
+- Game build `0x641b2456` only: every address and prologue is checked first, and the hooks stay off for any other build.
+
+Back up the save folder before the first run (`.../SAVEDGAMES`); the rows are memory only, but the table they join is the one the game saves.
+Design, measurements and the tests are in the workspace's `docs/research/datapad-character-grid.md`.
 
 ## Character folders
 
