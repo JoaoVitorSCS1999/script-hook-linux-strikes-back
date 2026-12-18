@@ -198,5 +198,6 @@ static int bind_sabers(void) {
     dispatch=(void *)GetProcAddress(hook,"GameMainThreadCallFunc");
     if (!player || !saber_api_ready || !dispatch) return 0;
     on_character_loaded=character_loaded;
+    name_player=(uintptr_t (*)(void))(void *)player;
     return 1;
 }
