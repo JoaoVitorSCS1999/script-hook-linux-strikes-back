@@ -66,7 +66,8 @@ def replace(src, dst):
 def apply(game, files, work, undo=False):
     backup = game / '.lsw-unified'
     binaries = {Path(name) for name in ('dinput8.dll', 'ScriptHookLSWSS.dll', 'ScriptHookLSWSS.otf',
-                'scripts/LSWSSPad.dll', *(f'scripts/{m}.dll' for m in MODULES))}
+                'scripts/LSWSSPad.dll', 'scripts/LSWSSVoiceSwap.dll', 'scripts/LSWSSSubLog.dll',
+                *(f'scripts/{m}.dll' for m in MODULES))}
     if backup.is_symlink() or (game / 'scripts').is_symlink():
         sys.exit('Refusing a symlinked backup or scripts directory.')
     if undo and not (backup / 'installed').is_file():

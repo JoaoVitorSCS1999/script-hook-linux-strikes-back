@@ -107,6 +107,22 @@ The hints follow what you used last (keyboard and mouse, or controller).
 
 Icon family: asked from Steam, or set in `scripts/LSWSSPad.ini` (`auto`, `xbox`, `ps4`, `ps5`, `switch`).
 
+## Voice, subtitle names and leaving the creator
+
+- **Voice and Helmet Effect** pages on the creator's first page, independent of the class. Saved beside the character as a `.voice` file.
+  `LSWSSVoiceSwap.dll` hooks the game's sound playback (build 11152800 only) and swaps the player's own reactions
+  (jump, combat, pain and so on) for the chosen voice. Rules are in `scripts/voiceswap.txt`, written by the pad; a log is
+  in `scripts/voiceswap.log`. Delete the DLL to turn it off.
+- **Subtitle speaker names.** `LSWSSSubLog.dll` replaces the speaker of subtitles with the saved character's name while
+  that character is the player (`scripts/subname.txt`, `Speaker=Name|entity`). The table of base characters is in
+  `pad/voice_menu.h`; entries not seen in the game are guesses and do nothing when wrong. `scripts/sublog.log` records every
+  subtitle, which is how to find the real speaker string.
+- **Leaving the creator.** Entering swaps you into `Character Customizer Player` (a white civilian) through the game's
+  change-identity call. The pad remembers who you were while idle in the hub and, if you leave without selecting
+  anything but Exit, asks for that prefab again (`pad/prefab_paths.h`), or loads the character file again if it came from
+  one. See `scripts/ScriptHookPad.log` (`creator closed`, `original character restored`).
+- Diagnostics: build the pad with `-DVIEW_PROFILE` to log the timings of rotate and zoom, or `-DNO_VIEW` to turn them off.
+
 ## What is fixed
 
 Script Hook (`patch_hook.py`):

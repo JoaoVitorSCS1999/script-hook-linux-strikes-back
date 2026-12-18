@@ -13,7 +13,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 TARGETS = {'ScriptHookLSWSS.dll': 'patch_hook.py',
            'scripts/LSWSSJetPackMod.dll': 'patch_jetpack.py',
            'scripts/CharacterCustomizer.dll': 'patch_customizer.py'}
-PLUGIN = ('LSWSSPad.dll', 'LSWSSPad.ini')
+PLUGIN = ('LSWSSPad.dll', 'LSWSSPad.ini', 'LSWSSVoiceSwap.dll', 'LSWSSSubLog.dll')
 
 def game_running():
     for p in filter(str.isdigit, os.listdir('/proc')):

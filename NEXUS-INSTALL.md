@@ -1,4 +1,16 @@
-## New in v0.7.0
+## New in v0.9.0
+
+Includes everything that was prepared for the unreleased "v0.7.0" notes below (rotate and zoom, keyboard menu, input blocking).
+
+- **Voice, independent of the class.** The creator has a **Voice** page (28 voices) and a **Helmet Effect** page (Default, None, Stormtrooper, FOTrooper, CloneTrooper, ScoutTrooper). The choice is saved beside the character (`.voice`) and applied when you load it. `LSWSSVoiceSwap.dll` plays the chosen voice instead of the character's own for the player only; NPCs and allies keep their voices. It loads the voice's character model by itself. Helmet Effect `None` removes a trooper filter.
+- **Your character's name in subtitles.** `LSWSSSubLog.dll` shows the name of the saved character as the speaker, only while that character is the player. 111 base characters are mapped. Only four names were checked in the game (Obi-Wan Kenobi, Rey, H1-NT, Anakin Skywalker): the rest are guessed from the prefab names and simply do nothing when wrong.
+- **Leaving the creator without selecting anything gives your character back.** Entering swaps you into the plain white character and the exit used to leave you as it. Now, if you only enter and press Exit, the character you had returns (a character loaded from a file is loaded again). Any selection other than Exit keeps your choice.
+- **Fixed: stutter in the creator menu.** Rotate and zoom asked the Script Hook for the camera on every update, about half a second each time. It is cached now. Alt-tab no longer brings the stutter back.
+
+Limits: the subtitle name ends when the level changes (load the character again). Voice and subtitle plugins only run on game build 11152800 and refuse any other. The voice of a character that is not in the level is loaded through its model, which takes a moment the first time.
+
+## Notes prepared for the earlier "v0.7.0" (rotate and zoom, keyboard)
+
 
 - **Rotate and zoom in the customizer.** Right stick, or Q/E, or hold a mouse button and drag, turns the character. Right stick up/down, the mouse wheel or +/- zoom the camera.
 - **Keyboard menu.** W/S move, D/Enter/Space select, A/Backspace go back. The numpad still works.

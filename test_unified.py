@@ -33,6 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(cmd, check=True, stdout=subprocess.PIPE)
         for name, flag in zip(MODULES, flags):
             assert (scripts / (name + '.dll')).exists() == flag
+        assert (scripts / 'LSWSSVoiceSwap.dll').exists() and (scripts / 'LSWSSSubLog.dll').exists()
         assert all(path.read_bytes() == b'original' for path in keep)
         subprocess.run(cmd + ['--experimental-customizer'], check=True, stdout=subprocess.PIPE)
         editor = scripts / 'CharacterCustomizer.dll'
@@ -44,5 +45,6 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run(cmd + ['--undo'], check=True)
     assert all(path.read_bytes() == b'original' for path in keep + original)
     assert not (scripts / 'LSWSSPad.dll').exists()
+    assert not (scripts / 'LSWSSVoiceSwap.dll').exists() and not (scripts / 'LSWSSSubLog.dll').exists()
     assert not (game / 'ScriptHookLSWSS.dll').exists()
     print('Both implementations, all four combinations and undo passed.')

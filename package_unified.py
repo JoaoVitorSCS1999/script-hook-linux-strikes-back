@@ -28,6 +28,9 @@ In Character Class, choose a saber class and open Saber Color. Select Default,
 Blue, Green, Purple, Yellow, Red or White. Ahsoka and Ventress have separate
 left and right color menus. Maul uses one color for both ends.
 Keep each .saber file beside its matching .dat when copying or updating saves.
+In the creator, Voice and Helmet Effect choose the voice of the character; LSWSSVoiceSwap.dll and
+LSWSSSubLog.dll (voice swap and subtitle names) work on this game build only. Leaving the creator with
+Exit and nothing else selected gives your previous character back.
 The optional Ventress class requires the Clone Wars DLC. Entering the creator
 can crash. Save your progress first.
 To uninstall, close the game, remove the installed binaries and restore
@@ -44,6 +47,7 @@ def main():
                     'ScriptHookLSWSS.otf', 'scripts/CustomizerData.dat'}
         required.update(f'scripts/{name}.{ext}' for name in (*MODULES, 'LSWSSPad')
                         for ext in ('dll', 'ini'))
+        required.update({'scripts/LSWSSVoiceSwap.dll', 'scripts/LSWSSSubLog.dll'})
         names = {p.as_posix() for p in files}
         if names != required:
             raise SystemExit(f'Check unified.ini and source files: {names ^ required}')
