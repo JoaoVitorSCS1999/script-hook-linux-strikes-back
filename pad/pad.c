@@ -832,11 +832,12 @@ static char orig_name[96];
 static uintptr_t orig_player;
 static int creator_session, creator_selected, orig_was_custom, restoring;
 static int select_vk = VK_NUMPAD5;
+static ULONGLONG orig_captured_at;
 static uintptr_t white_player; /* the creator's own player entity, seen while the menu is open */
 
 static void say_text(const char *label, const char *text) {
-    char line[200];
-    snprintf(line, sizeof line, "%s: %s", label, text && *text ? text : "(empty)");
+    char line[360];
+    snprintf(line, sizeof line, "%s: %.280s", label, text && *text ? text : "(empty)");
     say(line, 0);
 }
 
@@ -861,8 +862,20 @@ static const char *prefab_for(const char *entity) {
     return NULL;
 }
 
+static int restore_file; /* 1: load the character file again, 0: change identity to the prefab */
 static DWORD WINAPI restore_thread(LPVOID arg) {
     const char *path = (const char *)arg;
+    if (restore_file) {
+        char who[96];
+        uintptr_t now = player ? (uintptr_t)player() : 0;
+        if (now && entity_name(now, who, sizeof who) && !strcmp(who, CREATOR_NAME)) {
+            say_text("restoring the loaded character", last_rel);
+            load_character(last_rel, last_path, 1, NULL);
+            say("loaded character restored", 1);
+        } else say("restore skipped: player is not the creator one", 0);
+        restoring = 0;
+        return 0;
+    }
     HMODULE hook = (HMODULE)module_at("ScriptHookLSWSS.dll", HOOK_STAMP);
     void *(*get_world)(void *) = hook ? (void *(*)(void *))(void *)GetProcAddress(hook, "GetWorld") : NULL;
     void *(*get_system)(void *) = hook ? (void *(*)(void *))(void *)GetProcAddress(hook, "GetChangeIdentitySystemFromWorld") : NULL;
@@ -876,6 +889,7 @@ static DWORD WINAPI restore_thread(LPVOID arg) {
             request(system, (void *)now, path);
             for (int i = 0; i < 1500 && (uintptr_t)player() == now; i++) Sleep(10);
             say((uintptr_t)player() != now ? "original character restored" : "original character timed out", 1);
+            custom_loaded_at = 0; /* the restored player is a game character, not a loaded file */
         } else say("restore skipped: no change-identity system", 0);
     } else say("restore skipped: player is not the creator one", 0);
     restoring = 0;
@@ -904,7 +918,7 @@ static void creator_restore_tick(WORD pressed, int focused) {
             strcpy(orig_name, name);
             say_text("player while idle", name);
             orig_player = now;
-            orig_was_custom = custom_loaded_player && now == custom_loaded_player;
+            orig_captured_at = GetTickCount64(); /* whether it came from a file is decided when the creator closes */
         }
         return;
     }
@@ -934,12 +948,22 @@ static void creator_restore_tick(WORD pressed, int focused) {
     say("creator closed, selected", creator_selected);
     say_text("remembered original", orig_name);
     say_text("its prefab", path);
-    if (!creator_selected && ours && !orig_was_custom && path) {
+    /* A character loaded from a file keeps the class prefab's name, so the name cannot tell it apart, and the
+     * load reports itself a few seconds after the player appears. It is the one whose load finished within 20 s
+     * of the moment the player was noted (or the very same entity). */
+    {
+        ULONGLONG near_gap = orig_captured_at > custom_loaded_at ? orig_captured_at - custom_loaded_at : custom_loaded_at - orig_captured_at;
+        orig_was_custom = last_rel[0] && custom_loaded_at && (orig_player == custom_loaded_player || near_gap < 20000);
+        say_text(orig_was_custom ? "that player came from a file" : "that player is a game character", orig_name);
+    }
+    int again = orig_was_custom && last_rel[0];
+    if (!creator_selected && ours && (again || (!orig_was_custom && path))) {
         restoring = 1;
+        restore_file = again;
         HANDLE t = CreateThread(NULL, 0, restore_thread, (LPVOID)path, 0, NULL);
         if (t) CloseHandle(t); else restoring = 0;
     } else if (!creator_selected && ours)
-        say(orig_was_custom ? "no restore: the previous character came from a file" : "no restore: prefab unknown", 0);
+        say(orig_was_custom ? "no restore: the loaded file is unknown" : "no restore: prefab unknown", 0);
     orig_player = 0; /* the white player is not an original to remember */
 }
 

@@ -175,6 +175,37 @@ static void browse(int play) {
 static void open_creator(void) { browse(0); }
 static void open_play(void) { browse(1); }
 
+/* Loads a character file through the customizer's own callbacks and applies what the pad keeps beside it.
+ * rel is the path under scripts/CharacterCustomizer without ".dat", path the file. Also used to put a
+ * loaded character back after the creator was left without a selection. */
+static char last_rel[MAX_PATH], last_path[MAX_PATH];
+static void load_character(char *rel,const char *path,int play,const char *dir) {
+    /* Both original callbacks copy the selected string from their static
+     * menu before loading. Preserve the free-play fade and spawn sequence. */
+    CCMenu *native=(CCMenu *)(custom_base+(play ? 0x35200 : 0x350b0));
+    CCRow row={view(rel),NULL};
+    CCRow *old=native->rows;
+    int index=native->index;
+    native->index=0;
+    native->rows=&row;
+    if (!play && dir) strcpy(save_dir,dir);
+    ((void (*)(void))(custom_base+(play ? 0x195c0 : 0x18ae0)))();
+    native->rows=old;
+    native->index=index;
+    SaberColors color=saved_color(path);
+    int expected=colored(color)?saved_blades(path,color.left!=color.right):0;
+    if (!expected) color=shared_color(0);
+    if (!play) editor_color=color;
+    Voice voice=voice_load(path);
+    if (!play) editor_voice=voice;
+    VOICE_LOG("voice of loaded character",(unsigned)voice.voice);
+    voice_apply(voice);
+    VOICE_LOG("voice rules written",(unsigned)voice.effect);
+    name_apply(path);
+    VOICE_LOG("subtitle name written",1);
+    if (on_character_loaded) on_character_loaded(color,play,expected);
+}
+
 static void choose(int play) {
     Page *p=(Page *)*current(play);
     CCMenu *m=&p->menu;
@@ -193,30 +224,9 @@ static void choose(int play) {
     strcat(strcat(path,name),".dat");
     DWORD a=GetFileAttributesA(path);
     if (a==INVALID_FILE_ATTRIBUTES || (a & (FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY))) return;
-    /* Both original callbacks copy the selected string from their static
-     * menu before loading. Preserve the free-play fade and spawn sequence. */
-    CCMenu *native=(CCMenu *)(custom_base+(play ? 0x35200 : 0x350b0));
-    CCRow row={view(rel),NULL};
-    CCRow *old=native->rows;
-    int index=native->index;
-    native->index=0;
-    native->rows=&row;
-    if (!play) strcpy(save_dir,p->dir);
-    ((void (*)(void))(custom_base+(play ? 0x195c0 : 0x18ae0)))();
-    native->rows=old;
-    native->index=index;
-    SaberColors color=saved_color(path);
-    int expected=colored(color)?saved_blades(path,color.left!=color.right):0;
-    if (!expected) color=shared_color(0);
-    if (!play) editor_color=color;
-    Voice voice=voice_load(path);
-    if (!play) editor_voice=voice;
-    VOICE_LOG("voice of loaded character",(unsigned)voice.voice);
-    voice_apply(voice);
-    VOICE_LOG("voice rules written",(unsigned)voice.effect);
-    name_apply(path);
-    VOICE_LOG("subtitle name written",1);
-    if (on_character_loaded) on_character_loaded(color,play,expected);
+    snprintf(last_rel,sizeof last_rel,"%s",rel);
+    snprintf(last_path,sizeof last_path,"%s",path);
+    load_character(rel,path,play,p->dir);
 }
 static void choose_creator(void) { choose(0); }
 static void choose_play(void) { choose(1); }

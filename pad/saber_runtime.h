@@ -147,6 +147,7 @@ static volatile LONG queued;
 static SRWLOCK saber_lock=SRWLOCK_INIT;
 static void character_loaded(SaberColors color,int play,int expected) {
     custom_loaded_player=player ? (uintptr_t)player() : 0;
+    custom_loaded_at=GetTickCount64();
     AcquireSRWLockExclusive(&saber_lock);
     request.expected=0;
     if (expected && colored(color) && (size_t)color.left<ARRAYSIZE(palette) &&
