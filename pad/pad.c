@@ -676,17 +676,45 @@ static int station_press(WORD pressed,int at_station,int wait_release) {
 typedef void (*set_vec_fn)(void *, float *);
 static float view_zoom = 1.0f, view_written[3];
 static int view_has_written;
+static volatile float view_in_turn, view_in_zoom;
+#ifdef VIEW_PROFILE
+/* Diagnostic: where does the time go while the creator menu is open? Summary in the log every 2 s. */
+static volatile LONG prof_calls, prof_plugin, prof_writes, prof_over;
+static unsigned prof_max_total, prof_max_pos, prof_max_rot;
+static volatile int view_on_plugin_thread;
+static unsigned prof_us(LARGE_INTEGER a) {
+    LARGE_INTEGER b, f; QueryPerformanceCounter(&b); QueryPerformanceFrequency(&f);
+    return (unsigned)((b.QuadPart - a.QuadPart) * 1000000 / f.QuadPart);
+}
+static unsigned prof_max_player, prof_max_camera, prof_max_probe;
+static void prof_max(unsigned *max, LARGE_INTEGER since) { unsigned us = prof_us(since); if (us > *max) *max = us; }
+static void prof_note(unsigned *max, LARGE_INTEGER since) { prof_max(max, since); InterlockedIncrement(&prof_writes); }
+#else
+#define prof_note(max, since) ((void)0)
+#define prof_max(max, since) ((void)0)
+#define prof_max_player dummy_player
+#define prof_max_camera dummy_camera
+static unsigned dummy_player __attribute__((unused)), dummy_camera __attribute__((unused));
+#define prof_max_rot dummy_rot
+#define prof_max_pos dummy_pos
+static unsigned dummy_rot __attribute__((unused)), dummy_pos __attribute__((unused));
+#endif
 static void *camera_transform(BYTE *h) {
     void *(*camera)(void) = (void *(*)(void))GetProcAddress((HMODULE)h, "GetPlayerCamera");
+    LARGE_INTEGER tc; QueryPerformanceCounter(&tc);
     BYTE *c = camera ? (BYTE *)camera() : NULL;
+    prof_max(&prof_max_camera, tc);
     if (!c || IsBadReadPtr(c + 0x88, 8)) return NULL;
     BYTE *t = *(BYTE **)(c + 0x88);
     return t && !IsBadReadPtr(t, 0xb0) ? t : NULL;
 }
-static volatile float view_in_turn, view_in_zoom;
 static volatile LONG view_in_active, view_in_delta; /* delta: millidegrees dragged with the mouse */
 /* Runs on the game's own world tick (or, if that is not running, from the plugin thread). */
-static void view_update(void) {
+static BYTE *cam_t, *cam_for; /* camera transform kept while the creator menu stays open */
+static void view_update_inner(void) {
+#ifdef NO_VIEW
+    return; /* diagnostic build: rotate and zoom off */
+#endif
     static LARGE_INTEGER at, freq;
     LARGE_INTEGER tick;
     if (!freq.QuadPart) QueryPerformanceFrequency(&freq);
@@ -696,10 +724,13 @@ static void view_update(void) {
     if (dt > 0.1f) dt = 0.1f;
     float turn = view_in_turn, zoom_step = view_in_zoom;
     int active = view_in_active;
+    if (!active) cam_t = NULL; /* the next opening asks again */
     if (!active && !view_has_written) return;
     BYTE *h = module_at("ScriptHookLSWSS.dll", HOOK_STAMP);
     void *(*player)(void) = h ? (void *(*)(void))GetProcAddress((HMODULE)h, "GetPlayerEntity") : NULL;
+    LARGE_INTEGER tp; QueryPerformanceCounter(&tp);
     BYTE *p = player ? (BYTE *)player() : NULL;
+    prof_max(&prof_max_player, tp);
     if (!p || IsBadReadPtr(p + 0x88, 8)) return;
     BYTE *pt = *(BYTE **)(p + 0x88);
     if (!pt || IsBadReadPtr(pt, 0xb0)) return;
@@ -722,9 +753,17 @@ static void view_update(void) {
         float *q = (float *)(pt + 0x90);
         float yaw = 2.0f * atan2f(q[1], q[3]) * 57.29578f + turn * VIEW_TURN_DPS * dt + drag;
         float e[4] = {0.0f, yaw, 0.0f, 0.0f};
+        LARGE_INTEGER t0; QueryPerformanceCounter(&t0);
         set_rotation(pt, e);
+        prof_note(&prof_max_rot, t0);
     }
-    BYTE *ct = (BYTE *)camera_transform(h);
+    /* GetPlayerCamera takes about half a second per call (measured), so ask once per menu opening and per
+     * player, not on every update: the update runs every few milliseconds. */
+    if (cam_for != p || !cam_t || IsBadReadPtr(cam_t, 0xb0)) {
+        cam_t = (BYTE *)camera_transform(h);
+        cam_for = p;
+    }
+    BYTE *ct = cam_t;
     if (!ct || !set_position) return;
     float *cam = (float *)(ct + 0xa0), *pos = (float *)(pt + 0xa0);
     static float target = 1.0f;
@@ -747,11 +786,39 @@ static void view_update(void) {
     if (held && ratio == 1.0f) { view_zoom = next; return; }
     float out[4] = {pos[0] + (cam[0] - pos[0]) * ratio, pos[1] + (cam[1] - pos[1]) * ratio,
                     pos[2] + (cam[2] - pos[2]) * ratio, 0.0f};
+    LARGE_INTEGER t1; QueryPerformanceCounter(&t1);
     set_position(ct, out);
+    prof_note(&prof_max_pos, t1);
     memcpy(view_written, out, sizeof view_written);
     view_has_written = next == 1.0f && !active ? 0 : 2;
     view_zoom = next;
 }
+
+#ifdef VIEW_PROFILE
+static void view_update(void) {
+    LARGE_INTEGER t; QueryPerformanceCounter(&t);
+    view_update_inner();
+    unsigned us = prof_us(t);
+    InterlockedIncrement(&prof_calls);
+    if (view_on_plugin_thread) InterlockedIncrement(&prof_plugin);
+    if (us > prof_max_total) prof_max_total = us;
+    if (us > 1000) InterlockedIncrement(&prof_over);
+    static ULONGLONG next;
+    ULONGLONG now = GetTickCount64();
+    if (view_in_active && now >= next) {
+        if (next) {
+            say("view calls", (unsigned)prof_calls); say("view calls from plugin thread", (unsigned)prof_plugin);
+            say("view game writes", (unsigned)prof_writes); say("view calls over 1ms", (unsigned)prof_over);
+            say("view max us total", prof_max_total); say("view max us SetPosition", prof_max_pos); say("view max us SetRotation", prof_max_rot);
+            say("view max us GetPlayerEntity", prof_max_player); say("view max us GetPlayerCamera", prof_max_camera);
+        }
+        next = now + 2000;
+        prof_calls = prof_plugin = prof_writes = prof_over = 0; prof_max_total = prof_max_pos = prof_max_rot = prof_max_player = prof_max_camera = 0;
+    }
+}
+#else
+static void view_update(void) { view_update_inner(); }
+#endif
 
 static DWORD WINAPI poll(LPVOID unused) {
     ULONGLONG station_until=0;
@@ -971,8 +1038,15 @@ static DWORD WINAPI poll(LPVOID unused) {
             static uint64_t ticks_seen;
             static ULONGLONG ticks_at;
             if (world_ticks != ticks_seen) { ticks_seen = world_ticks; ticks_at = now; }
-            if ((view || view_has_written) && now - ticks_at > 100)
+            if ((view || view_has_written) && now - ticks_at > 100) {
+#ifdef VIEW_PROFILE
+                view_on_plugin_thread = 1;
+#endif
                 view_update();
+#ifdef VIEW_PROFILE
+                view_on_plugin_thread = 0;
+#endif
+            }
         }
         was_open = open;
         before = buttons;

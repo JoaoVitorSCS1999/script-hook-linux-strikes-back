@@ -273,3 +273,8 @@ python3 deploy.py [game_folder]
 - [tested] The camera entity ("player 1 camera") sits about 1 unit from the player in the creator. Writing its position with SetPosition (game RVA 0x2de92b0) zooms and the game does not overwrite it. Apply it on the world tick, on the game thread, with QueryPerformanceCounter timing; GetTickCount64 is too coarse under Wine.
 - [read] ScriptHook BlockKeyboardInput(bool) sets hook+0x5cea7; its window procedure then hands every message to its own handler and does not forward it to the game.
 - [tested] Calling game functions from the plugin thread while the creator opens crashed the game once. Wait for the player pointer to stay unchanged for 0.8 s first.
+
+## Creator menu stutter (v0.7.0 follow-up, 2026-12-17)
+- [tested] ScriptHook `GetPlayerCamera` takes about 300-470 ms per call (measured with `-DVIEW_PROFILE`, summary every 2 s in ScriptHookPad.log). The rotate/zoom update called it on every run, so the creator menu stuttered. `view_update` now caches the camera transform per player and per menu opening, and asks again only when the player changes or the pointer is unreadable. After the fix: max 78-156 us per update, `GetPlayerCamera` once (300 ms) per opening.
+- [tested] `GetPlayerEntity`, game `SetPosition` (about 10 us) and `SetRotation` (about 70 us) are cheap.
+- Build flags: `-DVIEW_PROFILE` logs the timings above; `-DNO_VIEW` turns rotate and zoom off.
