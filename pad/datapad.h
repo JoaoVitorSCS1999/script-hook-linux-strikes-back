@@ -93,7 +93,7 @@ static int datapad_safe_rel(const char *rel) {
     return 1;
 }
 
-typedef struct { char rel[MAX_PATH]; char name[MAX_PATH + 4]; int row; } DatapadFile;
+typedef struct { char rel[MAX_PATH]; char name[MAX_PATH + 4]; int row; int gone; } DatapadFile;   /* gone: the file was deleted, its row stays in the table but is hidden */
 static DatapadFile datapad_files[DATAPAD_MAX];
 static int datapad_file_count;
 
@@ -121,6 +121,7 @@ static int datapad_scan(const char *root, const char *rel, int depth, DatapadFil
         snprintf(out[count].rel, sizeof out[count].rel, "%s", sub);
         snprintf(out[count].name, sizeof out[count].name, DATAPAD_PREFIX "%s", sub);
         out[count].row = -1;
+        out[count].gone = 0;
         count++;
     } while (FindNextFileA(h, &f));
     FindClose(h);
@@ -140,7 +141,43 @@ static datapad_selcat_fn datapad_selcat_original;
 static volatile LONG datapad_busy;
 static char datapad_donor_default[64];
 
-static int dp_readable(const void *p, size_t n) { return p && !IsBadReadPtr(p, n); }
+/* IsBadReadPtr costs ~10 us each in Wine and the entity registry has ~100k items: inside a registry walk (dp_fast_begin/end) a region found readable by
+ * VirtualQuery is remembered, so the next pointers in it cost two compares. The cache is dropped when the walk ends (memory can be freed between frames). */
+static const BYTE *dp_cache_lo, *dp_cache_hi;
+static int dp_fast;
+static void dp_fast_begin(void) { dp_fast = 1; dp_cache_lo = dp_cache_hi = NULL; }
+static void dp_fast_end(void) { dp_fast = 0; dp_cache_lo = dp_cache_hi = NULL; }
+static int dp_readable(const void *p, size_t n) {
+    if (!p) return 0;
+    if (!dp_fast) return !IsBadReadPtr(p, n);
+    const BYTE *b = p;
+    if ((uintptr_t)p < 0x10000 || (uintptr_t)p >= 0x7fffffff0000ull || n > 0x10000000) return 0;   /* -1 and kernel-range values: VirtualQuery must not see them */
+    if (b >= dp_cache_lo && b + n <= dp_cache_hi && b + n >= b) return 1;
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_COMMIT || (mi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) ||
+        !(mi.Protect & (PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY))) return 0;
+    const BYTE *lo = mi.BaseAddress, *hi = lo + mi.RegionSize;
+    if (b + n > hi) return 0;
+    dp_cache_lo = lo; dp_cache_hi = hi;
+    return 1;
+}
+
+/* Millisecond timer for [DATAPAD] Timing=1 (logs how long each phase of the grid activation takes, to find what makes the tab switch slow). */
+static double dp_now(void) {
+    LARGE_INTEGER f, c;
+    QueryPerformanceFrequency(&f); QueryPerformanceCounter(&c);
+    return (double)c.QuadPart * 1000.0 / (double)f.QuadPart;
+}
+static int dp_timing(void) {
+    static int on = -1;
+    if (on < 0) on = GetPrivateProfileIntA("DATAPAD", "Timing", 0, DATAPAD_INI) == 1;
+    return on;
+}
+static void dp_lap(const char *what, double *t) {
+    double n = dp_now();
+    if (dp_timing()) { char v[96]; snprintf(v, sizeof v, "%.2f ms", n - *t); say_text(what, v); }
+    *t = n;
+}
 
 /* Row or column index by name from a name tree whose sentinel is at `head` (S+0xc0 rows, S+0x50 columns); -1 when absent. */
 static int dp_find(const BYTE *head, const char *name) {
@@ -256,29 +293,52 @@ static int datapad_ensure_rows(BYTE *exe, BYTE *collection) {
     BYTE *characters = dp_readable(collection + 400, 8) ? *(BYTE **)(collection + 400) : NULL;
     if (!characters || !dp_readable(characters, 0x150)) return 0;
     if (memcmp(exe + DATAPAD_ADD_ENTRY_RVA, datapad_add_entry_head, sizeof datapad_add_entry_head)) return 0;
+    /* Rescan, and keep the rows of files that vanished (a table row cannot be deleted): they are hidden from every list, and come back if the file does. */
+    static DatapadFile before[DATAPAD_MAX];
+    int nbefore = datapad_file_count, changed = 0;
+    memcpy(before, datapad_files, sizeof(DatapadFile) * (size_t)nbefore);
     datapad_file_count = datapad_scan(ROOT, "", 0, datapad_files, DATAPAD_MAX, 0);
+    for (int i = 0; i < datapad_file_count; i++)
+        for (int j = 0; j < nbefore; j++) if (before[j].gone && !strcmp(before[j].name, datapad_files[i].name)) { changed++; break; }
+    for (int j = 0; j < nbefore; j++) {
+        int still = 0;
+        for (int i = 0; i < datapad_file_count && !still; i++) still = !strcmp(before[j].name, datapad_files[i].name);
+        if (still || datapad_file_count >= DATAPAD_MAX) continue;
+        datapad_files[datapad_file_count] = before[j];
+        if (!before[j].gone) changed++;
+        datapad_files[datapad_file_count++].gone = 1;
+    }
     if (!datapad_file_count) return 0;
     int tmpl = dp_row(characters, "KitFisto"), fallback = dp_row(characters, datapad_donor_default);
     int cc = dp_col(characters, "CharacterClass"), st = dp_col(characters, "Collect State"), pct = dp_col(characters, "Add to percentage");
     if (tmpl < 0 || fallback < 0 || cc < 0 || st < 0 || pct < 0) { say("datapad: table rows/columns missing", 0); return 0; }
-    long rows = dp_rows(characters);
     int isnew_col = dp_col(characters, "IsNew");
-    const BYTE *civilian = NULL, *collected = NULL, *no_pct = NULL, *no_new = NULL;
-    for (long r = 0; r < rows && !(civilian && collected && no_pct && (no_new || isnew_col < 0)); r++) {
-        const BYTE *x = dp_obj(characters, (int)r, cc), *y = dp_obj(characters, (int)r, st), *z = dp_obj(characters, (int)r, pct);
-        const BYTE *w = isnew_col >= 0 ? dp_obj(characters, (int)r, isnew_col) : NULL;
-        if (!no_new && w && *(const BYTE *)(w + 0x18) == 0) no_new = w;
-        if (!civilian && x && *(const uint32_t *)(x + 0x18) == 9) civilian = x;
-        if (!collected && y && *(const uint32_t *)(y + 0x18) == 2) collected = y;
-        if (!no_pct && z && *(const BYTE *)(z + 0x18) == 0) no_pct = z;
+    /* The shared cell objects live as long as the table: found once per table instead of walking every row on each opening. */
+    static const BYTE *cache_table, *civilian, *collected, *no_pct, *no_new;
+    if (cache_table != characters) {
+        long rows = dp_rows(characters);
+        civilian = collected = no_pct = no_new = NULL;
+        for (long r = 0; r < rows && !(civilian && collected && no_pct && (no_new || isnew_col < 0)); r++) {
+            const BYTE *x = dp_obj(characters, (int)r, cc), *y = dp_obj(characters, (int)r, st), *z = dp_obj(characters, (int)r, pct);
+            const BYTE *w = isnew_col >= 0 ? dp_obj(characters, (int)r, isnew_col) : NULL;
+            if (!no_new && w && *(const BYTE *)(w + 0x18) == 0) no_new = w;
+            if (!civilian && x && *(const uint32_t *)(x + 0x18) == 9) civilian = x;
+            if (!collected && y && *(const uint32_t *)(y + 0x18) == 2) collected = y;
+            if (!no_pct && z && *(const BYTE *)(z + 0x18) == 0) no_pct = z;
+        }
+        if (civilian && collected && no_pct) cache_table = characters;
     }
     if (!civilian || !collected || !no_pct) { say("datapad: donor cell objects missing", 0); return 0; }
     if (!datapad_have_snapshot && *(const uint32_t *)(collected + 0x18) == 2) { memcpy(datapad_collected_snapshot, collected + 0x18, 20); datapad_have_snapshot = 1; }
     int made = 0;
-    for (int i = 0; i < datapad_file_count; i++) made += dp_make_row(exe, characters, &datapad_files[i], tmpl, fallback, civilian, collected, no_pct, no_new);
+    for (int i = 0; i < datapad_file_count; i++) {
+        if (datapad_files[i].gone) { datapad_files[i].row = dp_row(characters, datapad_files[i].name); continue; }
+        made += dp_make_row(exe, characters, &datapad_files[i], tmpl, fallback, civilian, collected, no_pct, no_new);
+    }
     datapad_apply_state(characters);
     if (made) say("datapad: character rows made", (unsigned)made);
-    return made;
+    if (changed) say("datapad: files removed or back", (unsigned)changed);
+    return made + changed;   /* nonzero: the lists must be rebuilt */
 }
 
 /* ---- ScriptHook helpers: entities (the buttons of the category list) ---- */
@@ -346,23 +406,45 @@ static int datapad_class_index = 10;   /* row of the new category in CharacterCl
 static void *datapad_grid;            /* the grid component of the scene in use (set by its hooks) */
 static volatile LONG datapad_tick_on;
 
-/* Makes sure every Datapad layer has an eleventh button, cloned from CharacterClassFilter_9 (the "Extra" button): the layout puts it between
- * "Extra" and "ALL". Runs on the game thread, after the grid was activated. */
-static void datapad_sync_buttons(void) {
+/* The registry (~100k entities) is read a slice per frame (a few ms), from the first frame of the game on: by the time the Datapad opens, its buttons are
+ * usually found already. The registry only grows while a scene lives: the cursor keeps its place, and a changed first entry or a smaller count
+ * (registry rebuilt) starts again. */
+static const BYTE *datapad_nine[16], *datapad_ten[16], *datapad_first;
+static int datapad_n9, datapad_n10, datapad_upto;
+static void datapad_scan_slice(double budget_ms) {
     if (!datapad_bind_hook()) return;
     datapad_registry();
+    const BYTE *item0 = datapad_registry_count ? datapad_item(0) : NULL;
+    if (item0 != datapad_first || datapad_registry_count < datapad_upto) { datapad_n9 = datapad_n10 = datapad_upto = 0; datapad_first = item0; }
+    dp_fast_begin();
+    for (int i = 0; i < datapad_n9; i++) if (!dp_readable(datapad_nine[i], 0x70) || strcmp(datapad_entity_name(datapad_nine[i]), "CharacterClassFilter_9")) datapad_nine[i--] = datapad_nine[--datapad_n9];
+    for (int i = 0; i < datapad_n10; i++) if (!dp_readable(datapad_ten[i], 0x70) || strcmp(datapad_entity_name(datapad_ten[i]), "CharacterClassFilter_10")) datapad_ten[i--] = datapad_ten[--datapad_n10];
+    double t0 = dp_now();
+    while (datapad_upto < datapad_registry_count) {
+        for (int c = 0; c < 256 && datapad_upto < datapad_registry_count; c++, datapad_upto++) {
+            const BYTE *e = datapad_item(datapad_upto);
+            if (!e) continue;
+            const char *name = datapad_entity_name(e);
+            if (datapad_n9 < 16 && !strcmp(name, "CharacterClassFilter_9")) datapad_nine[datapad_n9++] = e;
+            else if (datapad_n10 < 16 && !strcmp(name, "CharacterClassFilter_10")) datapad_ten[datapad_n10++] = e;
+        }
+        if (dp_now() - t0 > budget_ms) break;
+    }
+    dp_fast_end();
+}
+
+/* Makes sure every Datapad layer has an eleventh button, cloned from CharacterClassFilter_9 (the "Extra" button): the layout puts it between
+ * "Extra" and "ALL". Cheap (no registry walk). Runs on the game thread. */
+static void datapad_sync_buttons(void) {
+    if (!datapad_bind_hook()) return;
     int found = 0;
     DatapadSet sets[4];
-    for (int i = 0; i < datapad_registry_count && found < 4; i++) {
-        const BYTE *e = datapad_item(i);
-        if (!e || strcmp(datapad_entity_name(e), "CharacterClassFilter_9")) continue;
+    for (int i = 0; i < datapad_n9 && found < 4; i++) {
+        const BYTE *e = datapad_nine[i];
         const BYTE *parent = *(const BYTE * const *)(e + 0x38);
         if (!dp_readable(parent, 0x70) || strcmp(datapad_entity_name(parent), "FilterMenu")) continue;
         const BYTE *mine = NULL;
-        for (int k = 0; k < datapad_registry_count && !mine; k++) {
-            const BYTE *c = datapad_item(k);
-            if (c && *(const BYTE * const *)(c + 0x38) == parent && !strcmp(datapad_entity_name(c), "CharacterClassFilter_10")) mine = c;
-        }
+        for (int k = 0; k < datapad_n10 && !mine; k++) if (*(const BYTE * const *)(datapad_ten[k] + 0x38) == parent) mine = datapad_ten[k];
         if (!mine) {
             void *copy = datapad_clone((void *)e);
             if (!copy) continue;
@@ -370,6 +452,7 @@ static void datapad_sync_buttons(void) {
             if (datapad_string(&nm, "CharacterClassFilter_10")) datapad_set_name(copy, &nm);
             datapad_set_parent(copy, (void *)parent);
             mine = copy;
+            if (datapad_n10 < 16) datapad_ten[datapad_n10++] = copy;
             say("datapad: category button cloned", (unsigned)found);
         }
         sets[found].parent = parent; sets[found].clone = mine; found++;
@@ -392,22 +475,31 @@ static const char *datapad_rtti(const BYTE *obj) {
 }
 static const char datapad_label_string[] = "Created Characters";   /* in this pinned DLL: the game keeps pointing at it */
 static const BYTE *datapad_label_text[4], *datapad_tally_ref[4], *datapad_hidden[4];
-static int datapad_resolve_tick[4];
 /* Finds the two TtGuiText components of clone `clone` in the registry. */
+static int datapad_resolve_pos[4];
+static const BYTE *datapad_resolve_clone[4];
 static void datapad_resolve_texts(int k) {
     const BYTE *clone = datapad_sets[k].clone;
-    datapad_label_text[k] = datapad_tally_ref[k] = NULL;
+    if (datapad_resolve_clone[k] != clone) { datapad_resolve_clone[k] = clone; datapad_resolve_pos[k] = 0; datapad_label_text[k] = datapad_tally_ref[k] = NULL; }
     datapad_registry();
-    for (int i = 0; i < datapad_registry_count && !(datapad_label_text[k] && datapad_tally_ref[k]); i++) {
-        const BYTE *t = datapad_item(i);
-        if (!t || strcmp(datapad_rtti(t), ".?AVTtGuiText@@")) continue;
+    dp_fast_begin();
+    double t0 = dp_now();
+    int pos = datapad_resolve_pos[k];
+    for (int c = 0; pos < datapad_registry_count && !(datapad_label_text[k] && datapad_tally_ref[k]); pos++, c++) {
+        if ((c & 255) == 255 && dp_now() - t0 > 3.0) break;   /* a slice per frame: the cursor keeps its place */
+        const BYTE *t = datapad_item(pos);
+        if (!t) continue;
         const BYTE *owner = *(const BYTE * const *)(t + 0x38);
         if (!dp_readable(owner, 0x70)) continue;
         const BYTE *up = *(const BYTE * const *)(owner + 0x38);
-        if (!strcmp(datapad_entity_name(owner), "FilterLabel") && up == clone) datapad_label_text[k] = t;
-        else if (!strcmp(datapad_entity_name(owner), "Label") && dp_readable(up, 0x70) && !strcmp(datapad_entity_name(up), "DP_FliterTally") &&
-                 *(const BYTE * const *)(up + 0x38) == clone) datapad_tally_ref[k] = t;
+        if (!up) continue;
+        const char *on = datapad_entity_name(owner);
+        if (!strcmp(on, "FilterLabel") && up == clone) { if (!strcmp(datapad_rtti(t), ".?AVTtGuiText@@")) datapad_label_text[k] = t; }
+        else if (!strcmp(on, "Label") && dp_readable(up, 0x70) && !strcmp(datapad_entity_name(up), "DP_FliterTally") &&
+                 *(const BYTE * const *)(up + 0x38) == clone) { if (!strcmp(datapad_rtti(t), ".?AVTtGuiText@@")) datapad_tally_ref[k] = t; }
     }
+    dp_fast_end();
+    datapad_resolve_pos[k] = pos;
 }
 static void datapad_apply_texts(void) {
     for (int k = 0; k < datapad_set_count; k++) {
@@ -417,10 +509,7 @@ static void datapad_apply_texts(void) {
                     strcmp(datapad_rtti(datapad_label_text[k]), ".?AVTtGuiText@@") || strcmp(datapad_rtti(datapad_tally_ref[k]), ".?AVTtGuiText@@") ||
                     !dp_readable(*(const BYTE * const *)(datapad_label_text[k] + 0x38), 0x70) ||
                     *(const BYTE * const *)(*(const BYTE * const *)(datapad_label_text[k] + 0x38) + 0x38) != clone;
-        if (stale && (datapad_resolve_tick[k]++ % 30) == 0) {
-            datapad_resolve_texts(k);
-            if (datapad_resolve_tick[k] <= 61) say("datapad: texts resolved (label, tally)", (unsigned)((datapad_label_text[k] != NULL) | (datapad_tally_ref[k] != NULL) << 1 | (unsigned)k << 4));
-        }   /* the registry walk is the expensive part: at most once a second */
+        if (stale) datapad_resolve_texts(k);   /* one slice per frame until both texts are found */
         if (datapad_label_text[k] && dp_readable(datapad_label_text[k], 0x100)) {
             BYTE *t = (BYTE *)datapad_label_text[k];
             if (*(const char * volatile *)(t + 0xe0) != datapad_label_string) *(const char * volatile *)(t + 0xe0) = datapad_label_string;
@@ -464,11 +553,45 @@ static void datapad_remap(int notify) {
 }
 static BYTE *datapad_collection_of_grid(void *grid);
 static void datapad_apply_texts(void);
+static void datapad_gridact_detour(void *grid);
+static void datapad_rebuild_lists(BYTE *exe, BYTE *collection);
+static int datapad_ensure_rows(BYTE *exe, BYTE *collection);
+/* Watches the character folder (subfolders too): a file added or removed while the game runs, also with the Datapad open, shows up without reopening. */
+static HANDLE datapad_watch = INVALID_HANDLE_VALUE;
+static ULONGLONG datapad_watch_due;
+static void datapad_watch_tick(void) {
+    if (datapad_watch == INVALID_HANDLE_VALUE) {
+        datapad_watch = FindFirstChangeNotificationA(ROOT, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+        if (datapad_watch == INVALID_HANDLE_VALUE) datapad_watch = NULL;   /* no folder yet: not retried every frame */
+    }
+    if (!datapad_watch) return;
+    if (WaitForSingleObject(datapad_watch, 0) == WAIT_OBJECT_0) {
+        FindNextChangeNotification(datapad_watch);
+        datapad_watch_due = GetTickCount64() + 700;   /* a copy writes several times: wait until it settles */
+    }
+    if (datapad_watch_due && GetTickCount64() >= datapad_watch_due && datapad_grid) {
+        datapad_watch_due = 0;
+        BYTE *exe = (BYTE *)GetModuleHandleA(NULL), *collection = datapad_collection_of_grid(datapad_grid);
+        if (collection && datapad_ensure_rows(exe, collection)) datapad_rebuild_lists(exe, collection);
+    }
+}
 static void datapad_tick(void) {
+    datapad_scan_slice(3.0);
+    if (datapad_n9) {
+        static int logged;
+        if (!logged) { logged = 1; say("datapad: Extra buttons found by the sliced scan, registry", (unsigned)datapad_registry_count); }
+        datapad_sync_buttons();
+    }
     datapad_apply_texts();
     { BYTE *collection = datapad_grid ? datapad_collection_of_grid(datapad_grid) : NULL; if (collection && dp_readable(collection + 400, 8)) datapad_apply_state(*(BYTE **)(collection + 400)); }
     datapad_remap(1);
+    datapad_watch_tick();
     if (datapad_on_game_thread) datapad_on_game_thread(datapad_tick);  /* re-queued from inside: the hook keeps the entry, so it runs every frame */
+}
+/* Starts the per-frame tick (once) as soon as the ScriptHook is there: called from the list builder, which runs while the game loads. */
+static void datapad_start_tick(void) {
+    if (datapad_tick_on || !datapad_bind_hook()) return;
+    if (!InterlockedExchange(&datapad_tick_on, 1)) datapad_on_game_thread(datapad_tick);
 }
 
 /* ---- the lists ---- */
@@ -482,8 +605,8 @@ static void datapad_fix_lists(BYTE *exe, BYTE *collection) {
         memcmp(exe + DATAPAD_LIST_ADD_RVA, datapad_list_add_head, sizeof datapad_list_add_head) ||
         memcmp(exe + DATAPAD_RELEASE_RVA, datapad_release_head, sizeof datapad_release_head)) return;
     datapad_class_index = idx;
-    int mine[DATAPAD_MAX], nmine = 0;
-    for (int i = 0; i < datapad_file_count && nmine < DATAPAD_MAX; i++) if (datapad_files[i].row >= 0) mine[nmine++] = datapad_files[i].row;
+    int mine[DATAPAD_MAX], nmine = 0, shown[DATAPAD_MAX], nshown = 0;
+    for (int i = 0; i < datapad_file_count && nmine < DATAPAD_MAX; i++) if (datapad_files[i].row >= 0) { mine[nmine++] = datapad_files[i].row; if (!datapad_files[i].gone) shown[nshown++] = datapad_files[i].row; }
     for (long l = 0; l < lists; l++) {
         if (l == idx) continue;
         BYTE *list = *(BYTE **)(collection + 0x1a0) + (size_t)l * 0x18, *b = *(BYTE **)list, *e = *(BYTE **)(list + 8), *w = b;
@@ -499,9 +622,9 @@ static void datapad_fix_lists(BYTE *exe, BYTE *collection) {
     }
     BYTE *list = *(BYTE **)(collection + 0x1a0) + (size_t)idx * 0x18;
     if (*(BYTE **)list != *(BYTE **)(list + 8)) return;   /* already filled */
-    for (int k = 0; k < nmine; k++) {
+    for (int k = 0; k < nshown; k++) {
         BYTE ref[32] = {0};
-        ((void *(*)(void *, void *, int))(void *)(exe + DATAPAD_MAKE_REF_RVA))(ref, characters, mine[k]);
+        ((void *(*)(void *, void *, int))(void *)(exe + DATAPAD_MAKE_REF_RVA))(ref, characters, shown[k]);
         ((void *(*)(void *, void *))(void *)(exe + DATAPAD_LIST_ADD_RVA))(list, ref);
         ((void (*)(void *, void *))(void *)(exe + DATAPAD_RELEASE_RVA))(ref, NULL);
     }
@@ -527,9 +650,14 @@ static BYTE *datapad_collection_of_grid(void *grid) {
 
 static void datapad_builder_detour(void *collection) {
     BYTE *exe = (BYTE *)GetModuleHandleA(NULL);
+    datapad_start_tick();
+    double t = dp_now();
     if (collection) { datapad_ensure_class(exe, collection); datapad_ensure_rows(exe, collection); }
+    dp_lap("datapad: time builder rows", &t);
     datapad_builder_original(collection);
+    dp_lap("datapad: time builder game", &t);
     if (collection) datapad_fix_lists(exe, collection);
+    dp_lap("datapad: time builder lists", &t);
 }
 
 /* Asks the game to rebuild the class lists the way it does when the Characters table changes. */
@@ -570,12 +698,17 @@ static void datapad_diag(BYTE *collection) {
 static void datapad_gridact_detour(void *grid) {
     BYTE *exe = (BYTE *)GetModuleHandleA(NULL), *collection = datapad_collection_of_grid(grid);
     datapad_grid = grid;
+    double t = dp_now(), t_all = t;
     if (collection && datapad_ensure_rows(exe, collection)) datapad_rebuild_lists(exe, collection);
+    dp_lap("datapad: time rows+lists", &t);
     datapad_gridact_original(grid);
+    dp_lap("datapad: time game activation", &t);
     if (collection && dp_readable(collection + 400, 8)) datapad_apply_state(*(BYTE **)(collection + 400));
     if (collection) datapad_diag(collection);
     datapad_sync_buttons();
-    if (datapad_set_count && !InterlockedExchange(&datapad_tick_on, 1) && datapad_on_game_thread) datapad_on_game_thread(datapad_tick);
+    dp_lap("datapad: time buttons", &t);
+    if (dp_timing()) { char v[96]; snprintf(v, sizeof v, "%.2f ms, registry %d", dp_now() - t_all, datapad_registry_count); say_text("datapad: time activation total", v); }
+    datapad_start_tick();
 }
 
 static void datapad_selcat_detour(void *grid) {
@@ -585,14 +718,138 @@ static void datapad_selcat_detour(void *grid) {
     datapad_selcat_original(grid);
 }
 
+/* The customizer sleeps in fixed steps while it loads a character (IAT slot of Sleep at DLL+0x2c018; offsets are those of the pinned DLL build):
+ *   +0x13921  Sleep(3000)  after the identity change, before it takes the new player's "nttRenderTTExportObject" (model +0x1b0, material +0x258)
+ *   +0xc8b4   Sleep(100)   in a loop that re-checks a resource until it is loaded
+ *   +0xc56e   Sleep(2000)  the on-screen message stays 2 s, after everything was applied
+ * [DATAPAD] FastLoad=1 (default): the first waits until that component has its model and material (3000 ms stays the limit), the second polls every 15 ms,
+ * the third lets a new click through at once. Timing=1 logs each wait of the load. */
+#define DATAPAD_SLEEP_IDENTITY 0x13921
+#define DATAPAD_SLEEP_RESOURCE 0xc8b4
+#define DATAPAD_SLEEP_MESSAGE 0xc56e
+static VOID (WINAPI *datapad_real_sleep)(DWORD);
+static volatile LONG datapad_sleep_log;
+static volatile LONG datapad_poll_ms, datapad_poll_n;
+static int datapad_fastload;
+static void *(*datapad_get_player)(void);
+
+/* [DATAPAD] LoadTrace=1 (research, read-only): after the identity change, samples the new player's render component (0x300 bytes) and its model object
+ * (0x200 bytes) every 10 ms for 2 s and logs every 8-byte word that changed, to find the field that says "the model is loaded" and replace the fixed settle. */
+static void datapad_trace_model(void) {
+    static BYTE prev_c[0x300], prev_m[0x200];
+    double t0 = dp_now();
+    int lines = 0, have = 0;
+    void *last_comp = NULL;
+    while (dp_now() - t0 < 2000.0 && lines < 160) {
+        datapad_real_sleep(10);
+        void *player = datapad_get_player ? datapad_get_player() : NULL;
+        DatapadString nm;
+        if (!player || !datapad_string(&nm, "nttRenderTTExportObject")) continue;
+        const BYTE *comp = datapad_find_component(player, &nm);
+        if (!comp || !dp_readable(comp, 0x300)) continue;
+        const BYTE *model = *(const BYTE * const *)(comp + 0x1b0);
+        BYTE cur_c[0x300], cur_m[0x200] = {0};
+        memcpy(cur_c, comp, sizeof cur_c);
+        int has_m = model && dp_readable(model, sizeof cur_m);
+        if (has_m) memcpy(cur_m, model, sizeof cur_m);
+        double ms = dp_now() - t0;
+        char v[200];
+        if (comp != last_comp) { snprintf(v, sizeof v, "t=%.0f component %p model %p", ms, (const void *)comp, (const void *)model); say_text("datapad: trace", v); last_comp = (void *)comp; have = 0; lines++; }
+        if (have) {
+            for (int o = 0; o < 0x300 && lines < 160; o += 8) if (memcmp(cur_c + o, prev_c + o, 8)) {
+                snprintf(v, sizeof v, "t=%.0f comp+%#x %016llx -> %016llx", ms, o, *(unsigned long long *)(prev_c + o), *(unsigned long long *)(cur_c + o));
+                say_text("datapad: trace", v); lines++;
+            }
+            if (has_m) for (int o = 0; o < 0x200 && lines < 160; o += 8) if (memcmp(cur_m + o, prev_m + o, 8)) {
+                snprintf(v, sizeof v, "t=%.0f model+%#x %016llx -> %016llx", ms, o, *(unsigned long long *)(prev_m + o), *(unsigned long long *)(cur_m + o));
+                say_text("datapad: trace", v); lines++;
+            }
+        }
+        memcpy(prev_c, cur_c, sizeof prev_c); memcpy(prev_m, cur_m, sizeof prev_m); have = 1;
+    }
+}
+
+/* Waits until the player's model has been REPLACED. Measured with LoadTrace: after the identity change the old nttRenderTTExportObject (still alive at 10 ms) is
+ * torn down at 70-140 ms and a new one, with its own model object, appears at 80-180 ms and never changes after that (it is born ready). So the signal is
+ * "the component is a different one than at the start and the same for two polls in a row", with model and material set. If it does not change in 600 ms
+ * the model was not replaced (the same base character) and there is nothing to wait for. max_ms is only a guard against a hang. Returns the ms waited. */
+static double datapad_wait_model(DWORD max_ms) {
+    double t0 = dp_now();
+    const BYTE *first = NULL, *last = NULL;
+    int stable = 0;
+    const char *how = "guard";
+    while (dp_now() - t0 < (double)max_ms) {
+        datapad_real_sleep(10);
+        void *player = datapad_get_player ? datapad_get_player() : NULL;
+        DatapadString nm;
+        if (!player || !datapad_find_component || !datapad_string(&nm, "nttRenderTTExportObject")) { stable = 0; continue; }
+        const BYTE *comp = datapad_find_component(player, &nm);
+        if (!comp || !dp_readable(comp, 0x260)) { stable = 0; last = NULL; continue; }
+        if (!first) first = comp;
+        if (comp != first) {
+            stable = (comp == last) ? stable + 1 : 0;
+            if (stable >= 2 && *(const void * const *)(comp + 0x1b0) && *(const void * const *)(comp + 0x258)) { how = "replaced"; break; }
+        } else if (dp_now() - t0 > 600.0) { how = "unchanged"; break; }
+        last = comp;
+    }
+    double ms = dp_now() - t0;
+    if (dp_timing()) { char v[100]; snprintf(v, sizeof v, "model %s after %.0f ms", how, ms); say_text("datapad: model wait", v); }
+    return ms;
+}
+
+static VOID WINAPI datapad_sleep_spy(DWORD ms) {
+    size_t caller = (size_t)((BYTE *)__builtin_return_address(0) - (BYTE *)custom_base);
+    double t = dp_now();
+    int logged = datapad_sleep_log;
+    if (datapad_fastload && datapad_sleep_log) {
+        if (ms == 3000 && caller == DATAPAD_SLEEP_IDENTITY && datapad_get_player) {
+            if (GetPrivateProfileIntA("DATAPAD", "LoadTrace", 0, DATAPAD_INI) == 1) { datapad_trace_model(); goto done; }
+            datapad_wait_model(ms); goto done;
+        }
+        if (ms == 100 && caller == DATAPAD_SLEEP_RESOURCE) { datapad_real_sleep(15); goto done; }
+        if (ms == 2000 && caller == DATAPAD_SLEEP_MESSAGE) InterlockedExchange(&datapad_busy, 0);
+    }
+    datapad_real_sleep(ms);
+done:
+    if (!logged) return;
+    if (ms <= 20 || caller == DATAPAD_SLEEP_RESOURCE) { InterlockedAdd(&datapad_poll_ms, (LONG)(dp_now() - t + 0.5)); InterlockedIncrement(&datapad_poll_n); return; }
+    if (!dp_timing()) return;
+    char v[160];
+    snprintf(v, sizeof v, "Sleep(%lu) took %.0f ms, caller DLL+%#llx", (unsigned long)ms, dp_now() - t, (unsigned long long)caller);
+    say_text("datapad: load wait", v);
+}
+static void datapad_spy_install(void) {
+    static int done;
+    if (done || !custom_base) return;
+    done = 1;
+    datapad_fastload = GetPrivateProfileIntA("DATAPAD", "FastLoad", 1, DATAPAD_INI) == 1;
+    if (!datapad_fastload && !dp_timing()) return;
+    if (datapad_bind_hook()) datapad_get_player = (void *(*)(void))(void *)GetProcAddress((HMODULE)module_at("ScriptHookLSWSS.dll", HOOK_STAMP), "GetPlayerEntity");
+    void **slot = (void **)((BYTE *)custom_base + 0x2c018);
+    if (!dp_readable(slot, sizeof *slot)) return;
+    if (*slot != (void *)GetProcAddress(GetModuleHandleA("kernel32.dll"), "Sleep")) { say("datapad: Sleep slot not as expected", 0); return; }
+    DWORD old;
+    if (!VirtualProtect(slot, sizeof *slot, PAGE_READWRITE, &old)) return;
+    datapad_real_sleep = (VOID (WINAPI *)(DWORD))*slot;
+    *slot = (void *)datapad_sleep_spy;
+    VirtualProtect(slot, sizeof *slot, old, &old);
+    say("datapad: load waits watched, fast load", (unsigned)datapad_fastload);
+}
+
 static DWORD WINAPI datapad_thread(LPVOID arg) {
     char *rel = (char *)arg;
     char path[MAX_PATH];
+    datapad_spy_install();
+    double load_t0 = dp_now();
+    datapad_poll_ms = datapad_poll_n = 0;
+    datapad_sleep_log = 1;
     if (snprintf(path, sizeof path, ROOT "%s.dat", rel) < (int)sizeof path) {
         snprintf(last_rel, sizeof last_rel, "%s", rel);
         snprintf(last_path, sizeof last_path, "%s", path);
         say_text("datapad: loading", rel);
         load_character(rel, path, 1, NULL);
+        datapad_sleep_log = 0;
+        if (dp_timing()) { char v[160]; snprintf(v, sizeof v, "%.0f ms total, short polls %ld ms in %ld sleeps", dp_now() - load_t0, (long)datapad_poll_ms, (long)datapad_poll_n); say_text("datapad: load time", v); }
         say("datapad: loaded", 1);
     }
     free(rel);
