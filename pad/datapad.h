@@ -86,6 +86,21 @@ static int datapad_prefab_name(const char *text, size_t n, char *out, size_t cap
     return 1;
 }
 
+/* Drops the last "_segment" of a prefab name (outfit or variant suffix): "rey_ep9_orangesaber" -> "rey_ep9". Returns 0 when there is none left to drop. */
+static int datapad_trim_variant(char *name) {
+    char *u = strrchr(name, '_');
+    if (!u || u == name) return 0;
+    *u = 0;
+    return 1;
+}
+
+/* Prefab names whose Characters row has another name (the game data spells the Ahsoka prefab "ashokatano", the row is "AhsokaTano"). NULL when none. */
+static const char *datapad_row_alias(const char *prefab) {
+    static const char *const pairs[][2] = { {"ashokatano", "AhsokaTano"} };
+    for (size_t i = 0; i < sizeof pairs / sizeof *pairs; i++) if (!_stricmp(prefab, pairs[i][0])) return pairs[i][1];
+    return NULL;
+}
+
 /* A path that may be used: relative, forward slashes only, no "..", no drive. */
 static int datapad_safe_rel(const char *rel) {
     if (!*rel || rel[0] == '/' || strstr(rel, "..") || strchr(rel, ':') || strchr(rel, '\\')) return 0;
@@ -93,7 +108,7 @@ static int datapad_safe_rel(const char *rel) {
     return 1;
 }
 
-typedef struct { char rel[MAX_PATH]; char name[MAX_PATH + 4]; int row; int gone; } DatapadFile;   /* gone: the file was deleted, its row stays in the table but is hidden */
+typedef struct { char rel[MAX_PATH]; char name[MAX_PATH + 4]; int row; int gone; int pending; } DatapadFile;   /* gone: the file was deleted, its row stays in the table but is hidden; pending: no donor row yet (DLC rows may join the table later) */
 static DatapadFile datapad_files[DATAPAD_MAX];
 static int datapad_file_count;
 
@@ -206,26 +221,49 @@ static const BYTE *dp_obj(const BYTE *table, int row, int col) {
     return dp_readable(obj, 0x40) ? obj : NULL;
 }
 
+/* The Characters row whose portrait the file uses: its base prefab (alias, exact name, then without trailing variant segments); -1 when the table has none yet. */
+static int dp_donor_row(const BYTE *characters, const DatapadFile *f) {
+    char path[MAX_PATH], text[512], prefab[96];
+    if (snprintf(path, sizeof path, ROOT "%s.dat", f->rel) >= (int)sizeof path) return -1;
+    FILE *in = fopen(path, "rb");
+    if (!in) return -1;
+    size_t n = fread(text, 1, sizeof text, in);
+    fclose(in);
+    if (!datapad_prefab_name(text, n, prefab, sizeof prefab)) return -1;
+    char shown[96];
+    memcpy(shown, prefab, sizeof shown);
+    const char *alias = datapad_row_alias(prefab);
+    int d = dp_row(characters, alias ? alias : prefab);
+    while (d < 0 && datapad_trim_variant(prefab)) d = dp_row(characters, prefab);
+    if (dp_timing()) say_text(d >= 0 ? "datapad icon donor" : "datapad icon donor missing", shown);
+    return d;
+}
+
 /* Makes the row of file `f` (once); returns 1 when it was created now. */
 static int dp_make_row(BYTE *exe, BYTE *characters, DatapadFile *f, int tmpl, int fallback, const BYTE *civilian,
                        const BYTE *collected, const BYTE *no_pct, const BYTE *no_new) {
     static const BYTE zero_guid[16];
     int existing = dp_row(characters, f->name);
-    if (existing >= 0) { f->row = existing; return 0; }
-    /* the donor: the file's base character, when the table has it */
-    int donor = fallback;
-    char path[MAX_PATH], text[512], prefab[96];
-    if (snprintf(path, sizeof path, ROOT "%s.dat", f->rel) < (int)sizeof path) {
-        FILE *in = fopen(path, "rb");
-        if (in) {
-            size_t n = fread(text, 1, sizeof text, in);
-            fclose(in);
-            if (datapad_prefab_name(text, n, prefab, sizeof prefab)) {
-                int d = dp_row(characters, prefab);
-                if (d >= 0) donor = d;
-            }
+    if (existing >= 0) {
+        f->row = existing;
+        if (!f->pending) return 0;
+        /* the donor was not in the table when the row was made: take its icon now that it may be */
+        int d = dp_donor_row(characters, f);
+        BYTE **mine = d >= 0 ? dp_cells(characters, existing) : NULL;
+        if (!mine) return 0;
+        static const char *late[] = {"IconFileName", "CharacterBaseNameID"};
+        for (int i = 0; i < 2; i++) {
+            int c = dp_col(characters, late[i]);
+            const BYTE *obj = c >= 0 ? dp_obj(characters, d, c) : NULL;
+            if (obj) *(const BYTE **)((BYTE *)mine + (size_t)c * 16) = obj;
         }
+        f->pending = 0;
+        say_text("datapad icon donor found late", f->name);
+        return 1;
     }
+    /* the donor: the file's base character, when the table has it */
+    int donor = dp_donor_row(characters, f);
+    if (donor < 0) { donor = fallback; f->pending = 1; }
     ((datapad_add_entry_fn)(void *)(exe + DATAPAD_ADD_ENTRY_RVA))(characters, f->name, zero_guid);
     f->row = dp_row(characters, f->name);
     if (f->row < 0) return 0;
