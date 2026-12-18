@@ -898,6 +898,7 @@ static DWORD WINAPI restore_thread(LPVOID arg) {
             for (int i = 0; i < 1500 && (uintptr_t)player() == now; i++) Sleep(10);
             say((uintptr_t)player() != now ? "original character restored" : "original character timed out", 1);
             custom_loaded_at = 0; /* the restored player is a game character, not a loaded file */
+            datapad_forget();
         } else say("restore skipped: no change-identity system", 0);
     } else say("restore skipped: player is not the creator one", 0);
     restoring = 0;
@@ -905,6 +906,43 @@ static DWORD WINAPI restore_thread(LPVOID arg) {
 }
 
 /* Called every poll. pressed: buttons that went down now (the keyboard's D, Enter and Space count as A). */
+/* Puts the remembered created character back (datapad.h, [DATAPAD] RestoreLast). Ready means: a player entity that is not the creator's, has
+ * stayed the same while the world kept running (120 world ticks, counted from the hook's own tick, not a timer), no fade, no pause, no load in
+ * progress. Once per entity: the entity a load produces is skipped, so a load cannot trigger another. */
+extern volatile uint64_t world_ticks;
+static void lastchar_tick(int focused, int paused, int loading) {
+    static int enabled = -1;
+    static uintptr_t seen, handled;
+    static uint64_t seen_at;
+    if (enabled < 0) {
+        enabled = GetPrivateProfileIntA("DATAPAD", "RestoreLast", 1, DATAPAD_INI) == 1;
+        say("datapad: restore last character", (unsigned)enabled);
+    }
+    if (!enabled || !player || !custom_base || restoring || creator_session || datapad_busy || datapad_thread_live ||
+        !focused || paused || loading) return;
+    uintptr_t now = (uintptr_t)player();
+    if (!now) { seen = 0; return; }
+    if (now != seen) { seen = now; seen_at = world_ticks; return; }
+    if (now == handled || now == datapad_done_player || now == custom_loaded_player || world_ticks - seen_at < 120) return;
+    char name[96], rel[MAX_PATH], path[MAX_PATH];
+    if (!entity_name(now, name, sizeof name) || !strcmp(name, CREATOR_NAME)) return;
+    handled = now;
+    if (!datapad_recall(rel, sizeof rel)) return;
+    DWORD attr = INVALID_FILE_ATTRIBUTES;
+    if (datapad_safe_rel(rel) && snprintf(path, sizeof path, ROOT "%s.dat", rel) < (int)sizeof path) attr = GetFileAttributesA(path);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))) {
+        say_text("datapad: remembered file is gone", rel);
+        datapad_forget();
+        return;
+    }
+    if (InterlockedExchange(&datapad_busy, 1)) return;
+    char *copy = _strdup(rel);
+    HANDLE t = copy ? CreateThread(NULL, 0, datapad_thread, copy, 0, NULL) : NULL;
+    if (!t) { free(copy); InterlockedExchange(&datapad_busy, 0); return; }
+    CloseHandle(t);
+    say_text("datapad: restoring the last created character", rel);
+}
+
 static void creator_restore_tick(WORD pressed, int focused) {
     BYTE *c = module_at("CharacterCustomizer.dll", CUSTOM_STAMP);
     if (!c || !player || restoring) return;
@@ -1047,6 +1085,7 @@ static DWORD WINAPI poll(LPVOID unused) {
 
         int want[256] = {0};
         int paused = world_paused(), loading = fading();
+        lastchar_tick(focused, paused, loading);
         int at_station = focused && !open && !typing && !paused && !loading && creator_prompt_shown();
         int f2 = focused && (GetAsyncKeyState(VK_F2) & 0x8000);
         int toggle = (f2 && !f2_before) ||

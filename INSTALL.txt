@@ -9,8 +9,13 @@ Script Hook: Linux Strikes Back | Steam + Proton | game build 11152800
    Merge the scripts folder, keeping its other contents.
 4. In Steam > Properties > General > Launch Options enter
    WINEDLLOVERRIDES="dinput8=n,b" %command%
-5. Launch in borderless or windowed mode. After loading, press F4 for
-   Character Customization or F3 for JetPack if installed.
+5. Launch in borderless or windowed mode. To use your characters, open the
+   Datapad, go to the Characters page and choose "Created Characters" (below
+   Extra). Every .dat under scripts/CharacterCustomizer/ is listed there, in
+   alphabetical order, and the last one you picked loads again next time.
+   To make a new one, go to the hologram station and press B (F on keyboard).
+   F3 opens JetPack if installed. The old character menu (F4) is hidden; set
+   [DEBUG] CharacterMenu=1 in scripts/LSWSSPad.ini to bring it back.
 
 First launch patches supported DLLs on disk, preserving .lsb-original backups
 beside each file. Check Linux-Strikes-Back.log if the menu does not appear.

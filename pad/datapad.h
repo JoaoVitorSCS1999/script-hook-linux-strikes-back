@@ -143,6 +143,14 @@ static int datapad_scan(const char *root, const char *rel, int depth, DatapadFil
     return count;
 }
 
+/* The list order is the order of datapad_files, so it is sorted by path, ignoring case: files of one pack stay together and the order no longer depends
+ * on how the file system lists them. */
+static int datapad_cmp(const void *x, const void *y) {
+    int c = _stricmp(((const DatapadFile *)x)->rel, ((const DatapadFile *)y)->rel);
+    return c ? c : strcmp(((const DatapadFile *)x)->rel, ((const DatapadFile *)y)->rel);
+}
+static void datapad_sort(DatapadFile *files, int count) { if (count > 1) qsort(files, (size_t)count, sizeof *files, datapad_cmp); }
+
 /* ---- the game's tables (layout measured in game: see the research note) ---- */
 typedef void *(*datapad_add_entry_fn)(void *table, const char *name, const void *guid);
 typedef uint64_t (*datapad_load_fn)(void *self, int player, void *a, void **b);
@@ -336,6 +344,7 @@ static int datapad_ensure_rows(BYTE *exe, BYTE *collection) {
     int nbefore = datapad_file_count, changed = 0;
     memcpy(before, datapad_files, sizeof(DatapadFile) * (size_t)nbefore);
     datapad_file_count = datapad_scan(ROOT, "", 0, datapad_files, DATAPAD_MAX, 0);
+    datapad_sort(datapad_files, datapad_file_count);
     for (int i = 0; i < datapad_file_count; i++)
         for (int j = 0; j < nbefore; j++) if (before[j].gone && !strcmp(before[j].name, datapad_files[i].name)) { changed++; break; }
     for (int j = 0; j < nbefore; j++) {
@@ -901,9 +910,35 @@ static void datapad_spy_install(void) {
     say("datapad: load waits watched, fast load", (unsigned)datapad_fastload);
 }
 
+/* [DATAPAD] RestoreLast=1 (default): the last created character loaded from the Datapad is remembered in scripts/LSWSSPad.last (its path under
+ * scripts/CharacterCustomizer, no ".dat") and loaded again when a new player entity has stayed put while the world runs (pad.c, lastchar_tick). Picking a
+ * game character in the Datapad, or the creator giving the original character back, forgets it. */
+#define DATAPAD_LAST ".\\scripts\\LSWSSPad.last"
+static volatile LONG datapad_thread_live;
+static volatile uintptr_t datapad_done_player;   /* the player entity right after the last Datapad load finished */
+static void datapad_remember(const char *rel) {
+    FILE *f = fopen(DATAPAD_LAST, "wb");
+    if (!f) { say_text("datapad: cannot remember the character", rel); return; }
+    fputs(rel, f);
+    fclose(f);
+}
+static int datapad_recall(char *out, size_t cap) {
+    FILE *f = fopen(DATAPAD_LAST, "rb");
+    if (!f) return 0;
+    size_t n = fread(out, 1, cap - 1, f);
+    fclose(f);
+    while (n && (out[n - 1] == '\n' || out[n - 1] == '\r' || out[n - 1] == ' ')) n--;
+    out[n] = 0;
+    return n > 0;
+}
+static void datapad_forget(void) {
+    if (DeleteFileA(DATAPAD_LAST)) say("datapad: remembered character forgotten", 1);
+}
+
 static DWORD WINAPI datapad_thread(LPVOID arg) {
     char *rel = (char *)arg;
     char path[MAX_PATH];
+    InterlockedIncrement(&datapad_thread_live);
     datapad_spy_install();
     datapad_prev_name[0] = 0;
     if (datapad_get_player) {
@@ -921,8 +956,11 @@ static DWORD WINAPI datapad_thread(LPVOID arg) {
         datapad_sleep_log = 0;
         if (dp_timing()) { char v[160]; snprintf(v, sizeof v, "%.0f ms total, short polls %ld ms in %ld sleeps", dp_now() - load_t0, (long)datapad_poll_ms, (long)datapad_poll_n); say_text("datapad: load time", v); }
         say("datapad: loaded", 1);
+        datapad_remember(rel);
     }
     free(rel);
+    datapad_done_player = datapad_get_player ? (uintptr_t)datapad_get_player() : 0;
+    InterlockedDecrement(&datapad_thread_live);
     InterlockedExchange(&datapad_busy, 0);
     return 0;
 }
@@ -949,6 +987,7 @@ static uint64_t datapad_load_detour(void *self, int player, void *a, void **b) {
         CloseHandle(t);
         return 1;
     }
+    if (name && custom_base) datapad_forget();   /* a game character was picked on purpose */
     return datapad_load_original(self, player, a, b);
 }
 

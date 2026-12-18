@@ -1,3 +1,18 @@
+## New in v0.10.2 (includes v0.10.0 and v0.10.1)
+
+- **"Created Characters" in the game's own Datapad.** The character page has a new button below Extra and above ALL CHARACTERS. Every `.dat` under `scripts/CharacterCustomizer/` (subfolders too) is a slot of its own, shown with its base character's icon and the file name. Pick one and it loads like a game character. Characters are always shown unlocked and nothing about them is written to your save. Drop a file in the folder and it appears, no list to edit. On by default (`[DATAPAD] Enabled=1` in `scripts/LSWSSPad.ini`).
+- **The old character menu (F4, F2 then 1 / Y, View+Y) is hidden.** Set `[DEBUG] CharacterMenu=1` in `scripts/LSWSSPad.ini` to bring it back. JetPack (F3, F2 then 2 / X) and the creator are unchanged.
+- **Opening the Characters page no longer stalls.** The game's entity registry (about 100,000 entries) used to be read in one frame (4.4 s on the first RB press, then 8 s per retry). It is now read a few milliseconds per frame from game start.
+- **Loading a created character is about twice as fast:** 6.1-6.7 s before, 3.1-3.6 s now (2 s of that is the on-screen message, which no longer blocks the next click). The fixed 3 s wait after the character swap ends as soon as the new model exists.
+- **Same-base characters load without the extra wait.** Two variants of the same character (for example two Obi-Wan Kenobi) used to wait 600 ms for a model swap that never happens. It now ends in about 30 ms.
+- **Files added or removed while the game runs update the lists**, also with the Datapad open.
+
+Settings in `scripts/LSWSSPad.ini`, `[DATAPAD]`: `FastLoad=1` (default) uses the new waits, `0` restores the customizer's original fixed waits. `Timing=1` logs the time of each phase to `ScriptHookPad.log` (off by default).
+
+Checked in the game (build 11152800, Proton): created characters with different bases (Galen Marek, Jacen Solo, Anakin Order 66, Cade Skywalker, Iden Versio, Clone Trooper) and Obi-Wan Kenobi variants with the same base, then Count Dooku: face, hair, hat and colors correct. Adding and removing a .dat while the game runs updates the lists. Not checked: other game builds (the Datapad hooks refuse them, `0x641b2456`).
+
+Upgrading from v0.9.0: replace `LSWSSPad.dll` (the ZIP does it), keep your characters and settings. Back up your save folder before the first run.
+
 ## New in v0.9.0
 
 Includes everything that was prepared for the unreleased "v0.7.0" notes below (rotate and zoom, keyboard menu, input blocking).
