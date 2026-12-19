@@ -22,6 +22,8 @@ Includes everything that was prepared for the unreleased "v0.7.0" notes below (r
 - **Leaving the creator without selecting anything gives your character back.** Entering swaps you into the plain white character and the exit used to leave you as it. Now, if you only enter and press Exit, the character you had returns (a character loaded from a file is loaded again). Any selection other than Exit keeps your choice.
 - **Fixed: stutter in the creator menu.** Rotate and zoom asked the Script Hook for the camera on every update, about half a second each time. It is cached now. Alt-tab no longer brings the stutter back.
 
+- **Loose-file mods (new).** `ADatLoader.dll` loads texture, model, animation and music replacements from a `DatLoader` folder beside the EXE, with no QuickBMS and no changes to the DATs. DLC files (`ADDITIONALCONTENT/...`) and paths the game never had are supported. Delete the folder to undo it.
+
 Limits: the subtitle name ends when the level changes (load the character again). Voice and subtitle plugins only run on game build 11152800 and refuse any other. The voice of a character that is not in the level is loaded through its model, which takes a moment the first time.
 
 ## Notes prepared for the earlier "v0.7.0" (rotate and zoom, keyboard)

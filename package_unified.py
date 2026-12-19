@@ -33,6 +33,10 @@ Keep each .saber file beside its matching .dat when copying or updating saves.
 In the creator, Voice and Helmet Effect choose the voice of the character; LSWSSVoiceSwap.dll and
 LSWSSSubLog.dll (voice swap and subtitle names) work on this game build only. Leaving the creator with
 Exit and nothing else selected gives your previous character back.
+Loose files (ADatLoader.dll): put replacement game files in a DatLoader folder beside the game EXE, keeping the
+game's own paths (DatLoader/CHARS/..., DatLoader/ADDITIONALCONTENT/CP_X/..., DatLoader/AUDIO/STREAMS/...; a missing
+PC folder in AUDIO is added for you). The DAT files are not changed; delete the folder or the DLL to undo it.
+DatLoader.log in the game folder lists what was swapped. Verified on game build 11152800 only (the path resolver hook refuses other builds).
 The optional Ventress class requires the Clone Wars DLC. Entering the creator
 can crash. Save your progress first.
 To uninstall, close the game, remove the installed binaries and restore
@@ -49,7 +53,7 @@ def main():
                     'ScriptHookLSWSS.otf', 'scripts/CustomizerData.dat'}
         required.update(f'scripts/{name}.{ext}' for name in (*MODULES, 'LSWSSPad')
                         for ext in ('dll', 'ini'))
-        required.update({'scripts/LSWSSVoiceSwap.dll', 'scripts/LSWSSSubLog.dll'})
+        required.update({'scripts/LSWSSVoiceSwap.dll', 'scripts/LSWSSSubLog.dll', 'scripts/ADatLoader.dll'})
         names = {p.as_posix() for p in files}
         if names != required:
             raise SystemExit(f'Check unified.ini and source files: {names ^ required}')

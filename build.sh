@@ -18,6 +18,8 @@ hooks=("$mh"/src/{buffer,hook,trampoline,hde/hde64}.c)
 # Voice swap and subtitle speaker names: hooks at play time, they refuse another game build by themselves.
 "$CC" "${FLAGS[@]}" -s -o dist/plugins/LSWSSVoiceSwap.dll voice/voiceswap.c
 "$CC" "${FLAGS[@]}" -s -o dist/plugins/LSWSSSubLog.dll voice/sublog.c
+# Loose files in place of DAT entries (DatLoader folder): scans memory and hooks the engine path resolver (the resolver hook refuses another build by itself).
+"$CC" "${FLAGS[@]}" -o dist/plugins/ADatLoader.dll datloader/DatLoader.c "${hooks[@]}"
 cp pad/LSWSSPad.ini dist/plugins/
 case "${1:-}" in
     release|unified) python3 package_unified.py ;;

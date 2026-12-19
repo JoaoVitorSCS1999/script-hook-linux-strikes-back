@@ -180,6 +180,15 @@ Plugin (`pad/`): controller input, button hints with the icons read at run time 
 - Entering the character creator has crashed the game twice; the cause is not known yet.
 - A game update can break any of this. The patcher refuses files that are not the versions above.
 
+## Loose files (DatLoader)
+
+`ADatLoader.dll` replaces game files without touching the DATs. Put the files in `DatLoader/` beside the game EXE, with the
+same tree the game uses (`CHARS/...`, `ADDITIONALCONTENT/CP_REBELS/CHARS/...`, `AUDIO/STREAMS/...`). Case does not matter and a
+file can be bigger or smaller than the original. It swaps the entries' records in memory and serves the bytes from the file.
+A path the game does not have (a mod texture the game never shipped) is served by hooking the engine's path resolver
+(`exe+0x33f7ac0`); `AUDIO/STREAMS/...` is mapped to `AUDIO/PC/STREAMS/...`. `DatLoader.log` shows each swap. Details:
+`datloader/README.md`. Delete the DLL or the `DatLoader` folder to turn it off. Verified on game build 11152800 only (the path resolver hook refuses other builds).
+
 ## Notes
 
 `knowledge/` records what was learned about the game, the hook and the mods (start at
