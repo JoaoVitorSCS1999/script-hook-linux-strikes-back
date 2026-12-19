@@ -61,6 +61,7 @@ def main():
         with ZipFile(archive, 'w', ZIP_DEFLATED) as bundle:
             for name in sorted(names):
                 bundle.write(files[Path(name)], name)
+            bundle.writestr('DatLoader/', '')  # empty folder, ready for loose files
             license_text = (HERE / 'dist/MinHook-LICENSE.txt').read_text()
             bundle.writestr('INSTALL.txt', instructions + '\nMinHook license\n' + license_text)
         with ZipFile(archive) as bundle:
