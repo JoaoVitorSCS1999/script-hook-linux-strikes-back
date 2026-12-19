@@ -31,6 +31,8 @@ def prepare(stage, sources, experimental=False, *, include_presets=True):
     hook, = sources.glob('ScripHook */ScripHook')
     for name in ('dinput8.dll', 'ScriptHookLSWSS.dll', 'ScriptHookLSWSS.ini', 'ScriptHookLSWSS.otf'):
         shutil.copy2(hook / name, stage / name)
+    ini = stage / 'ScriptHookLSWSS.ini'   # INSERT unloads the plugins, which crashes the game with ours (hooks left in the game)
+    ini.write_text(ini.read_text().replace('RELOAD_SCRIPTS_KEY=45', 'RELOAD_SCRIPTS_KEY=0'))
     scripts = stage / 'scripts'
     scripts.mkdir()
     for module in MODULES:
