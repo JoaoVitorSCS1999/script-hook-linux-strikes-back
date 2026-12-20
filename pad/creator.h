@@ -152,7 +152,7 @@ static int install_sabers(void) {
     CCMenu *menu=(CCMenu *)(custom_base+0x366e0);
     ClassList *list=(ClassList *)(custom_base+0x36520);
     if (*current(0) || *current(1) || !menu->rows || !list->first ||
-        (menu->end!=menu->rows+20 && menu->end!=menu->rows+21) ||
+        menu->end-menu->rows<20 || /* AClassExtras may have grown the list */
         list->end-list->first!=menu->end-menu->rows) return 0;
     native_class=(void (*)(void))(custom_base+0x1c990);
     for (CCRow *r=menu->rows;r<menu->end;r++)

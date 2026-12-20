@@ -66,7 +66,10 @@ static int publish_character(const char *temp,const char *dest) {
 static int class_blades(const char *path,int split) {
     static const char *const files[]={"asajjventress","ashokatano","darthmaul",
         "quigonjinn","obiwan_padawan","macewindu","rey_ep9_orangesaber","darthvader_20th",
-        "dooku","kyloren","moffgideon"};
+        "dooku","kyloren","moffgideon",
+        /* single-blade classes added by AClassExtras (mods/class-extras/classes.py): every class with a lightsaber gets the Saber Color menu */
+        "anakin_jediknight","luke_endor","rey_ep9_5c","palpatine_black","darthsidious","rey_dark_ep9",
+        "rey_ep7_lightsabre","finn_ep7_lightsabre"};
     const char *file=strrchr(path,'/');
     if (!file) return 0;
     file++;

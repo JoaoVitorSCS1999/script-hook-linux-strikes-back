@@ -448,6 +448,10 @@ static const BYTE *datapad_item(int i) {
 /* One set per Datapad layer (player 1 and 2): the container of the buttons and our clone. */
 typedef struct { const BYTE *parent, *clone; } DatapadSet;
 static DatapadSet datapad_sets[4];
+/* Where in the registry each clone's own children start: the clone's entities are appended at the end of the registry when it is made, so the label
+ * is searched from there first (found in the next frame) instead of from entry 0 (seconds of slices). Falls back to a full pass if not found. */
+static const BYTE *datapad_mark_clone[8];
+static int datapad_mark_pos[8], datapad_mark_next;
 static int datapad_set_count;
 static int datapad_class_index = 10;   /* row of the new category in CharacterClasses (10: the game has ten classes) */
 static void *datapad_grid;            /* the grid component of the scene in use (set by its hooks) */
@@ -482,8 +486,23 @@ static void datapad_scan_slice(double budget_ms) {
 
 /* Makes sure every Datapad layer has an eleventh button, cloned from CharacterClassFilter_9 (the "Extra" button): the layout puts it between
  * "Extra" and "ALL". Cheap (no registry walk). Runs on the game thread. */
+static int datapad_live_files(void) {
+    int n = 0;
+    for (int i = 0; i < datapad_file_count; i++) n += !datapad_files[i].gone;
+    return n;
+}
+/* Top of an entity's parent chain (its Datapad layer root). */
+static const BYTE *datapad_top(const BYTE *e) {
+    for (int i = 0; i < 64 && dp_readable(e, 0x70); i++) {
+        const BYTE *up = *(const BYTE * const *)(e + 0x38);
+        if (!up) break;
+        e = up;
+    }
+    return e;
+}
 static void datapad_sync_buttons(void) {
-    if (!datapad_bind_hook()) return;
+    /* No character file: no button. A category with an empty list shows the "Extra" list again and the grid stalls on it (reported on a clean install). */
+    if (!datapad_live_files() || !datapad_bind_hook()) return;
     int found = 0;
     DatapadSet sets[4];
     for (int i = 0; i < datapad_n9 && found < 4; i++) {
@@ -492,9 +511,24 @@ static void datapad_sync_buttons(void) {
         if (!dp_readable(parent, 0x70) || strcmp(datapad_entity_name(parent), "FilterMenu")) continue;
         const BYTE *mine = NULL;
         for (int k = 0; k < datapad_n10 && !mine; k++) if (*(const BYTE * const *)(datapad_ten[k] + 0x38) == parent) mine = datapad_ten[k];
+        if (!mine && datapad_upto < datapad_registry_count) continue;   /* the scan restarted and has not reached our clone yet: cloning now would stack copies */
+        /* Patched scene (DatLoader/UI/SCENES/DATAPAD/): the game already created CharacterClassFilter_10 under the scene root; it is moved under this
+         * FilterMenu, in the same Datapad layer (same top entity). Without the patched scene nothing is found and the button is cloned as before. */
+        for (int k = 0; k < datapad_n10 && !mine; k++) {
+            const BYTE *t = datapad_ten[k];
+            if (!dp_readable(t, 0x70) || *(const BYTE * const *)(t + 0x38) == parent || datapad_top(t) != datapad_top(parent)) continue;
+            datapad_set_parent((void *)t, (void *)parent);
+            mine = t;
+            say("datapad: native button moved under FilterMenu", (unsigned)found);
+        }
         if (!mine) {
+            datapad_registry();
+            int mark = datapad_registry_count;
             void *copy = datapad_clone((void *)e);
             if (!copy) continue;
+            datapad_mark_clone[datapad_mark_next & 7] = (const BYTE *)copy;
+            datapad_mark_pos[datapad_mark_next & 7] = mark > 64 ? mark - 64 : 0;
+            datapad_mark_next++;
             DatapadString nm;
             if (datapad_string(&nm, "CharacterClassFilter_10")) datapad_set_name(copy, &nm);
             datapad_set_parent(copy, (void *)parent);
@@ -525,9 +559,14 @@ static const BYTE *datapad_label_text[4], *datapad_tally_ref[4], *datapad_hidden
 /* Finds the two TtGuiText components of clone `clone` in the registry. */
 static int datapad_resolve_pos[4];
 static const BYTE *datapad_resolve_clone[4];
+static int datapad_resolve_full[4];
+static int datapad_mark_of(const BYTE *clone) {
+    for (int i = 0; i < 8; i++) if (datapad_mark_clone[i] == clone) return datapad_mark_pos[i];
+    return 0;
+}
 static void datapad_resolve_texts(int k) {
     const BYTE *clone = datapad_sets[k].clone;
-    if (datapad_resolve_clone[k] != clone) { datapad_resolve_clone[k] = clone; datapad_resolve_pos[k] = 0; datapad_label_text[k] = datapad_tally_ref[k] = NULL; }
+    if (datapad_resolve_clone[k] != clone) { datapad_resolve_clone[k] = clone; datapad_resolve_pos[k] = datapad_mark_of(clone); datapad_resolve_full[k] = 0; datapad_label_text[k] = datapad_tally_ref[k] = NULL; }
     datapad_registry();
     dp_fast_begin();
     double t0 = dp_now();
@@ -547,6 +586,8 @@ static void datapad_resolve_texts(int k) {
     }
     dp_fast_end();
     datapad_resolve_pos[k] = pos;
+    /* reached the end of the registry without both texts: the mark was wrong (registry rebuilt), search everything once */
+    if (pos >= datapad_registry_count && !(datapad_label_text[k] && datapad_tally_ref[k]) && !datapad_resolve_full[k]) { datapad_resolve_full[k] = 1; datapad_resolve_pos[k] = 0; }
 }
 static void datapad_apply_texts(void) {
     for (int k = 0; k < datapad_set_count; k++) {
@@ -556,11 +597,22 @@ static void datapad_apply_texts(void) {
                     strcmp(datapad_rtti(datapad_label_text[k]), ".?AVTtGuiText@@") || strcmp(datapad_rtti(datapad_tally_ref[k]), ".?AVTtGuiText@@") ||
                     !dp_readable(*(const BYTE * const *)(datapad_label_text[k] + 0x38), 0x70) ||
                     *(const BYTE * const *)(*(const BYTE * const *)(datapad_label_text[k] + 0x38) + 0x38) != clone;
+        /* Diagnosis (2026-12-20: the button showed "Extra" at every opening): one line per change of state, not per frame. */
+        static int last_state[4] = {-1, -1, -1, -1};
+        static const BYTE *last_text[4];
         if (stale) datapad_resolve_texts(k);   /* one slice per frame until both texts are found */
         if (datapad_label_text[k] && dp_readable(datapad_label_text[k], 0x100)) {
             BYTE *t = (BYTE *)datapad_label_text[k];
-            if (*(const char * volatile *)(t + 0xe0) != datapad_label_string) *(const char * volatile *)(t + 0xe0) = datapad_label_string;
-        }
+            const char *now = *(const char * volatile *)(t + 0xe0);
+            int state = (stale ? 1 : 0) | (now == datapad_label_string ? 0 : 2);
+            if (state != last_state[k] || last_text[k] != t) {
+                char v[160];
+                snprintf(v, sizeof v, "label set %d: stale=%d, game had '%.20s' (%p), component %p", k, stale, dp_readable(now, 4) ? now : "?", (const void *)now, (const void *)t);
+                say(v, 0);
+                last_state[k] = state; last_text[k] = t;
+            }
+            if (now != datapad_label_string) *(const char * volatile *)(t + 0xe0) = datapad_label_string;
+        } else if (last_state[k] != 9) { last_state[k] = 9; say("datapad: label component not found yet", (unsigned)k); }
         /* The count is computed by the button's own tally component from filters that count the "Extra" characters (26/78 on the clone, which is wrong for
          * it), and it rewrites its text whenever it recounts: the badge is hidden on the new button instead of showing another button's number. */
         if (datapad_tally_ref[k] && dp_readable(datapad_tally_ref[k], 0x100)) {
