@@ -612,7 +612,15 @@ static void setup_creator(void) {
 
 }
 
+/* Real key presses seen while the creator asks for a name (the hook sees only real input: press() is virtual). */
+static volatile LONG name_keys;
+/* A pad has no keyboard: A types a default name and confirms it. If the player already typed a name with the keyboard,
+ * A only confirms it (before, "PAD XX" was appended to the typed name). */
 static void type_save_name(void) {
+    if (name_keys) {
+        if (typing_name()) { press(VK_RETURN); Sleep(90); release(VK_RETURN); }
+        return;
+    }
     unsigned n = (unsigned)(GetTickCount64() / 1000);
     int keys[] = {'P', 'A', 'D', VK_SPACE, 'A' + (int)(n / 26 % 26), 'A' + (int)(n % 26), VK_RETURN};
     for (unsigned i = 0; i < sizeof keys / sizeof *keys && typing_name(); i++) {
@@ -632,6 +640,8 @@ static LRESULT CALLBACK on_keyboard(int code, WPARAM wp, LPARAM lp) {
     if (code == HC_ACTION && (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) && game_focused()) {
         keyboard_last = 1;
         DWORD vk = ((KBDLLHOOKSTRUCT *)lp)->vkCode;
+        if (!(((KBDLLHOOKSTRUCT *)lp)->flags & LLKHF_INJECTED) && typing_name())
+            InterlockedExchange(&name_keys, 1);
         if (hub && (vk == '1' || vk == '2')) {
             InterlockedExchange(&hub_key, vk);
             return 1;
@@ -1079,6 +1089,8 @@ static DWORD WINAPI poll(LPVOID unused) {
         select_vk = menu[2].vk;
         creator_restore_tick(pressed, focused);
         int open = menu_open(), typing = typing_name();
+        if (!typing)
+            InterlockedExchange(&name_keys, 0);
         if (pressed) {
             say("pad pressed", pressed);
         }

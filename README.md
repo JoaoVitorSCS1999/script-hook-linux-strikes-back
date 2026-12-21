@@ -1,6 +1,6 @@
 # Script Hook: Linux Strikes Back
 
-Makes the *LEGO Star Wars: The Skywalker Saga* script mods work on Linux (Steam + Proton), and adds
+Makes the *LEGO Star Wars: The Skywalker Saga* script mods work on Linux (Steam + Proton) and Windows, and adds
 controller support with the game's own button icons.
 
 ## Building the controller plugin
@@ -21,13 +21,15 @@ Download **linux-strikes-back-all-in-one.zip**. It includes Script Hook, Charact
 
 1. Close the game. In Steam select **Manage → Browse local files**. Back up existing mod files and the scripts folder outside the game directory.
 2. Extract the ZIP beside the game executable. Merge the scripts folder. Replace old mod DLLs, but keep your character saves, CustomizerData.dat and settings when upgrading.
-3. In Steam, open **Properties → General → Launch Options** and enter
+3. **Linux (Proton) only:** in Steam, open **Properties → General → Launch Options** and enter
 
    `WINEDLLOVERRIDES="dinput8=n,b" %command%`
 
+   **Windows:** skip this step. Windows loads `dinput8.dll` from the game folder by itself.
+
 4. Launch in borderless or windowed mode. After loading, press **F2** or **View + D-pad Up**. Choose **2 / X** for JetPack (**F3** opens it directly). Characters are picked in the Datapad's "Created Characters" filter; the old F4 menu is hidden (see below).
 
-For Steam on Linux with Proton, game build 11152800. Live gameplay testing of this combined build is pending. Avoid opening menus during loading. Entering the character creator may crash the game.
+For the Steam version on Windows and on Linux with Proton, game build 11152800 (the same files on both). Gameplay was tested under Proton; Windows is supported by the same Win32 binaries but has not been live-tested yet. Live gameplay testing of this combined build is pending. Avoid opening menus during loading. Entering the character creator may crash the game.
 
 Original Script Hook by LestatRhodes. Character Customization and JetPack by jedijosh920. This is an unofficial Linux adaptation.
 

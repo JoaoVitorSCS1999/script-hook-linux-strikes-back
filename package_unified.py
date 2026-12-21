@@ -5,10 +5,11 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from unified import HERE, MODULES, prepare
 
-instructions = """Script Hook: Linux Strikes Back | All-in-one | Proton, build 11152800
+instructions = """Script Hook: Linux Strikes Back | All-in-one | Windows and Linux (Proton), build 11152800
 
 Includes Script Hook, Character Customization 1.0.1 and JetPack 1.2.1
 by their original authors, with Linux fixes and controller support.
+The same files work on Windows and on Linux with Proton.
 No separate mod installs or patch commands are required.
 
 Restart the game after changing scripts. Hot reload can disable folder browsing and duplicate-safe saves.
@@ -16,8 +17,9 @@ Close the game. In Steam select Manage > Browse local files.
 Back up any matching files outside the game folder before installing.
 Extract the archive next to the game EXE. Merge scripts and keep existing
 character saves, CustomizerData.dat and settings if upgrading.
-In Steam > Properties > Launch Options enter
+Linux (Proton) only: in Steam > Properties > Launch Options enter
 WINEDLLOVERRIDES="dinput8=n,b" %command%
+Windows: no launch options are needed; the game loads dinput8.dll from its own folder.
 
 Start in windowed or borderless mode. After loading, use F2 or View + D-pad Up.
 Choose 2 or X for JetPack. B closes the menu. F3 opens JetPack directly.
@@ -40,7 +42,7 @@ DatLoader.log in the game folder lists what was swapped. Verified on game build 
 The optional Ventress class requires the Clone Wars DLC. Entering the creator
 can crash. Save your progress first.
 To uninstall, close the game, remove the installed binaries and restore
-your backups and previous launch options. Keep your character files.
+your backups (and, on Linux, your previous launch options). Keep your character files.
 """
 
 

@@ -34,6 +34,9 @@
 #define DATAPAD_MAX 400
 #define DATAPAD_PREFIX "CC:"
 #define DATAPAD_INI ".\\scripts\\LSWSSPad.ini"
+/* Per-frame budget of the registry walks. 3 ms a frame was felt as constant lag on slower CPUs (reported 2026-12-20), and the walk
+ * restarts whenever the registry shrinks, so it never really ended there. 0.75 ms still finds the buttons within seconds. */
+#define DATAPAD_SLICE_MS 0.75
 
 /* mov rax,rsp; push rdi; push r12; push r13; push r14; push r15; sub rsp,0x90 */
 static const BYTE datapad_load_prologue[DATAPAD_PROLOGUE] = {
@@ -572,7 +575,7 @@ static void datapad_resolve_texts(int k) {
     double t0 = dp_now();
     int pos = datapad_resolve_pos[k];
     for (int c = 0; pos < datapad_registry_count && !(datapad_label_text[k] && datapad_tally_ref[k]); pos++, c++) {
-        if ((c & 255) == 255 && dp_now() - t0 > 3.0) break;   /* a slice per frame: the cursor keeps its place */
+        if ((c & 255) == 255 && dp_now() - t0 > DATAPAD_SLICE_MS) break;   /* a slice per frame: the cursor keeps its place */
         const BYTE *t = datapad_item(pos);
         if (!t) continue;
         const BYTE *owner = *(const BYTE * const *)(t + 0x38);
@@ -675,7 +678,8 @@ static void datapad_watch_tick(void) {
     }
 }
 static void datapad_tick(void) {
-    datapad_scan_slice(3.0);
+    /* No character file: no button is made, so the registry is not walked at all (nothing to find it for). */
+    if (datapad_live_files()) datapad_scan_slice(DATAPAD_SLICE_MS);
     if (datapad_n9) {
         static int logged;
         if (!logged) { logged = 1; say("datapad: Extra buttons found by the sliced scan, registry", (unsigned)datapad_registry_count); }
