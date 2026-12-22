@@ -1023,6 +1023,8 @@ static void creator_restore_tick(WORD pressed, int focused) {
     orig_player = 0; /* the white player is not an original to remember */
 }
 
+#include "customizer_guard.h"
+
 static DWORD WINAPI poll(LPVOID unused) {
     ULONGLONG station_until=0;
     const char *cc = ".\\scripts\\CharacterCustomizer.ini", *jp = ".\\scripts\\LSWSSJetPackMod.ini";
@@ -1048,6 +1050,7 @@ static DWORD WINAPI poll(LPVOID unused) {
     for (;; Sleep(8)) {
         HMODULE custom = GetModuleHandleA("CharacterCustomizer.dll"), jet = GetModuleHandleA("LSWSSJetPackMod.dll");
         /* Check new modules immediately. A same-address reload needs a periodic check. */
+        cguard_guard_name();   /* as soon as the customizer has bound its pointers, before the first level swap */
         ULONGLONG now = GetTickCount64();
         poll_sabers(now);
         if (custom != last_custom || jet != last_jet || now >= recheck) {

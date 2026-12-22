@@ -209,7 +209,8 @@ static void dp_lap(const char *what, double *t) {
 static int dp_find(const BYTE *head, const char *name) {
     const BYTE *node = dp_readable(head + 0x10, 8) ? *(const BYTE * const *)(head + 0x10) : NULL, *best = head;
     uint32_t h = datapad_hash(name);
-    while (node && dp_readable(node, 0x28)) {
+    /* Bounded: a balanced tree is far shallower than 64. Freed memory (a scene that was unloaded) can hold a cycle, and this runs on the game thread. */
+    for (int depth = 0; depth < 64 && node && dp_readable(node, 0x28); depth++) {
         if (*(const uint32_t *)(node + 0x20) < h) node = *(const BYTE * const *)node;
         else { best = node; node = *(const BYTE * const *)(node + 8); }
     }
@@ -458,6 +459,7 @@ static int datapad_mark_pos[8], datapad_mark_next;
 static int datapad_set_count;
 static int datapad_class_index = 10;   /* row of the new category in CharacterClasses (10: the game has ten classes) */
 static void *datapad_grid;            /* the grid component of the scene in use (set by its hooks) */
+static const void *datapad_grid_vtable, *datapad_grid_first;   /* what the grid and the registry looked like when it was set */
 static volatile LONG datapad_tick_on;
 
 /* The registry (~100k entities) is read a slice per frame (a few ms), from the first frame of the game on: by the time the Datapad opens, its buttons are
@@ -502,6 +504,27 @@ static const BYTE *datapad_top(const BYTE *e) {
         e = up;
     }
     return e;
+}
+/* The grid belongs to a scene: leaving to the main menu (or changing level) frees it, and freed memory stays readable. Reported 2026-12-22: the game
+ * froze on "back to main menu" (the tick walked the freed grid's tables every frame). The pointer is dropped as soon as the registry is rebuilt
+ * (its first entity changes or it empties) or the grid's vtable is gone. */
+static void datapad_set_grid(void *grid) {
+    datapad_registry();
+    datapad_grid = grid;
+    datapad_grid_vtable = grid && dp_readable(grid, 8) ? *(const void * const *)grid : NULL;
+    datapad_grid_first = datapad_registry_count ? datapad_item(0) : NULL;
+}
+static int datapad_grid_live(void) {
+    if (!datapad_grid) return 0;
+    datapad_registry();
+    const void *first = datapad_registry_count ? datapad_item(0) : NULL;
+    if (!first || first != datapad_grid_first || !dp_readable(datapad_grid, 8) || *(const void * const *)datapad_grid != datapad_grid_vtable) {
+        datapad_grid = NULL;
+        datapad_set_count = 0;   /* the sets point into the same scene */
+        say("datapad: scene unloaded, grid dropped", 1);
+        return 0;
+    }
+    return 1;
 }
 static void datapad_sync_buttons(void) {
     /* No character file: no button. A category with an empty list shows the "Extra" list again and the grid stalls on it (reported on a clean install). */
@@ -630,7 +653,7 @@ static void datapad_apply_texts(void) {
  * blackboard int at (**(grid+0x220))+0xe8; its notification is FUN_1411021d0(variable). */
 static void datapad_remap(int notify) {
     BYTE *exe = (BYTE *)GetModuleHandleA(NULL);
-    if (!datapad_set_count || !datapad_grid || !datapad_find_component) return;
+    if (!datapad_set_count || !datapad_grid_live() || !datapad_find_component) return;
     const BYTE *g = datapad_grid;
     const BYTE *holder = dp_readable(g + 0x220, 8) ? *(const BYTE * const *)(g + 0x220) : NULL;
     BYTE *obj = holder && dp_readable(holder, 8) ? *(BYTE * const *)holder : NULL;
@@ -678,6 +701,7 @@ static void datapad_watch_tick(void) {
     }
 }
 static void datapad_tick(void) {
+    datapad_grid_live();
     /* No character file: no button is made, so the registry is not walked at all (nothing to find it for). */
     if (datapad_live_files()) datapad_scan_slice(DATAPAD_SLICE_MS);
     if (datapad_n9) {
@@ -800,7 +824,7 @@ static void datapad_diag(BYTE *collection) {
 
 static void datapad_gridact_detour(void *grid) {
     BYTE *exe = (BYTE *)GetModuleHandleA(NULL), *collection = datapad_collection_of_grid(grid);
-    datapad_grid = grid;
+    datapad_set_grid(grid);
     double t = dp_now(), t_all = t;
     if (collection && datapad_ensure_rows(exe, collection)) datapad_rebuild_lists(exe, collection);
     dp_lap("datapad: time rows+lists", &t);
@@ -815,7 +839,7 @@ static void datapad_gridact_detour(void *grid) {
 }
 
 static void datapad_selcat_detour(void *grid) {
-    datapad_grid = grid;
+    datapad_set_grid(grid);
     { BYTE *collection = datapad_collection_of_grid(grid); if (collection && dp_readable(collection + 400, 8)) datapad_apply_state(*(BYTE **)(collection + 400)); }
     datapad_remap(0);
     datapad_selcat_original(grid);
